@@ -10,3 +10,10 @@ test('shell, hidden content, errors and question slides are not welcome evidence
  {visible:true,kcLabel:true,startControl:true,blocked:true},{visible:true,courseTitle:true,startInstruction:true,question:true}])
    assert.ok(!welcomeLoaded(s));
 });
+
+test('rendered Start label requires the matching title and KC context',()=>{
+ const slide={visible:true,kcLabel:true,courseTitle:true,hasCanvas:true};
+ assert.ok(!welcomeLoaded(slide));
+ assert.ok(welcomeLoaded({...slide,slideStart:true}));
+ assert.ok(!welcomeLoaded({...slide,slideStart:true,courseTitle:false}));
+});
