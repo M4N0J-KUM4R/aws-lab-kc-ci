@@ -44,20 +44,19 @@ against Canvas and do not capture screenshots.
 The lab/activity matrix discovers unfinished Vocareum assignments and creates
 one GitHub job for each item. Each job only starts, waits for readiness,
 submits, and exits its assigned item; it does not provision AWS resources.
-Jobs are bounded to five per account by default because Vocareum launches can
-invalidate one another's session. Two different accounts can run in parallel.
+The default cap is 70 jobs per account (59 labs plus 11 activities), so every
+pending item can be scheduled concurrently. Two accounts can run in parallel.
 The final job checks the expected lab and activity totals in Canvas. To run or
 retry only unfinished items:
 
 ```bash
 for account in acct4 acct5; do
   gh workflow run aws-lab-activity-per-job.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=5
+    -f account="$account" -f parallel=70
 done
 ```
 
-Set `parallel` lower if Vocareum returns session errors, or higher if the
-cohort's Vocareum session supports it. Do not overlap this workflow with the
+Set `parallel` lower if Vocareum returns session errors. Do not overlap this workflow with the
 labs-only or combined workflow for the same account. To queue behind an
 existing same-account run instead, pass `-f after_run=RUN_ID`.
 

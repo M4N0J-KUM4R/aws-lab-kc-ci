@@ -10,7 +10,7 @@ on:
       parallel:
         description: Maximum simultaneous lab/activity jobs for this account
         required: false
-        default: '5'
+        default: '70'
         type: string
       after_run:
         description: Optional existing same-account lab run ID to finish before discovery
