@@ -39,6 +39,27 @@ still below 100. GitHub schedules those jobs up to its runner limits. Re-run
 the workflow to retry only remaining KCs. Both workflows verify their own lane
 against Canvas and do not capture screenshots.
 
+### One job per lab or activity
+
+The lab/activity matrix discovers unfinished Vocareum assignments and creates
+one GitHub job for each item. Each job only starts, waits for readiness,
+submits, and exits its assigned item; it does not provision AWS resources.
+Jobs are bounded to five per account by default because Vocareum launches can
+invalidate one another's session. Two different accounts can run in parallel.
+The final job checks the expected lab and activity totals in Canvas. To run or
+retry only unfinished items:
+
+```bash
+for account in acct4 acct5; do
+  gh workflow run aws-lab-activity-per-job.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
+    -f account="$account" -f parallel=5
+done
+```
+
+Set `parallel` lower if Vocareum returns session errors, or higher if the
+cohort's Vocareum session supports it. Do not overlap this workflow with the
+labs-only or combined workflow for the same account.
+
 ### Combined workflow
 
 The workflow runs **one job per account, the accounts in parallel**: each job
@@ -89,9 +110,10 @@ Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE
 - **Readiness comes from Vocareum**, from `a=labready` answering
   `Lab status: ready`. The AWS credentials appear before the sandbox is up, and
   submitting too early is rejected with "The lab is still loading".
-- **One runner per student account.** Vocareum keeps one session per account:
-  more than five workers, or a second runner on the same account, invalidates
-  the session (`INVALID_SESSION`, the popup lands on the signup page).
+- **Vocareum sessions may collide.** A launch can invalidate another popup
+  (`INVALID_SESSION`, with the popup landing on signup). The runner retries
+  lost sessions; use bounded matrix concurrency rather than unlimited
+  fan-out. Do not run two separate workflows for the same student at once.
 - **Lab controls in these shells:** `#startawslab`, `#endawslab`,
   `#btn-submitasn`. The submit confirmation is a bootbox that only appears
   after a round trip, so wait for it.

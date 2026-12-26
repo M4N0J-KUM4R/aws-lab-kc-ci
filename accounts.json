@@ -5,6 +5,7 @@
     "email": "shivansh22rdps@gmail.com",
     "password_secret": "PW_ACCT4",
     "labs_expect": 59,
+    "activities_expect": 11,
     "kcs_expect": 91
   },
   {
@@ -13,6 +14,7 @@
     "email": "vanshikaj776@gmail.com",
     "password_secret": "PW_ACCT5",
     "labs_expect": 59,
+    "activities_expect": 11,
     "kcs_expect": 91
   }
 ]

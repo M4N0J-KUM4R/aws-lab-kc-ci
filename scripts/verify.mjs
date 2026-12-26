@@ -10,10 +10,11 @@ const env = process.env;
 const statePath = env.CCET_STATE;
 const courseId = Number(env.CCET_COURSE_ID);
 const labsExpect = Number(env.LABS_EXPECT || 59);
+const actsExpect = Number(env.ACTS_EXPECT || 11);
 const kcsExpect = Number(env.KCS_EXPECT || 91);
 const strict = env.LABS_STRICT === '1';
 const verifyKind = env.VERIFY_KIND || 'both';
-if (!['both', 'kcs', 'labs'].includes(verifyKind)) throw Error('VERIFY_KIND must be both, kcs, or labs');
+if (!['both', 'kcs', 'labs', 'lab-activities', 'activities'].includes(verifyKind)) throw Error('Invalid VERIFY_KIND');
 
 if (!statePath || !fs.existsSync(statePath) || !courseId) {
   console.error('Set CCET_STATE and CCET_COURSE_ID.');
@@ -74,9 +75,10 @@ try {
 
   const labsDone = labsState.scored + labsState.submitted;
   const problems = [];
-  if (verifyKind !== 'kcs' && labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
-  if (verifyKind !== 'kcs' && strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
-  if (verifyKind !== 'labs' && kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
+  if (['both', 'labs', 'lab-activities'].includes(verifyKind) && labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
+  if (['both', 'labs', 'lab-activities'].includes(verifyKind) && strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
+  if (['lab-activities', 'activities'].includes(verifyKind) && actsState.scored + actsState.submitted !== actsExpect) problems.push(`activities ${actsState.scored + actsState.submitted}/${actsExpect}`);
+  if (['both', 'kcs'].includes(verifyKind) && kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
 
   report.ok = problems.length === 0;
   report.problems = problems;

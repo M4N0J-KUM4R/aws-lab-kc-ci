@@ -34,6 +34,7 @@ const concurrency = Math.max(1, Number(env.LAB_CONCURRENCY || 3));
 const limit = Number(env.LAB_LIMIT || 0);
 const offset = Number(env.LAB_OFFSET || 0);
 const kind = env.LAB_KIND || 'both';
+const assignmentId = Number(env.LAB_ASSIGNMENT_ID || 0);
 const tag = env.CCET_TAG || process.argv[2] || '';
 const readyTimeout = Number(env.LAB_READY_TIMEOUT || 900000);
 // How long to wait for Canvas to show the submission. Vocareum already
@@ -573,7 +574,12 @@ try {
   let pending = all.filter((a) => /vocareum\.com/.test(a.tool || ''));
   if (kind === 'lab') pending = pending.filter((a) => /-Lab\b/.test(a.name || ''));
   else if (kind === 'activity') pending = pending.filter((a) => /-Activity\b/.test(a.name || ''));
-  pending = pending.filter((a) => !isScored(a.submission));
+  else if (kind === 'both') pending = pending.filter((a) => /-(?:Lab|Activity)\b/.test(a.name || ''));
+  else throw Error(`Unknown LAB_KIND: ${kind}`);
+  if (assignmentId) pending = pending.filter((a) => a.id === assignmentId);
+  // An item may finish between matrix discovery and job startup. Keep an
+  // explicitly assigned item so runOne can report already-scored cleanly.
+  if (!assignmentId) pending = pending.filter((a) => !isScored(a.submission));
   // A second runner for the same account works from the same pending list, so
   // it must be told which ids the first runner took: the first writes its plan
   // (LAB_PLAN_OUT) and the second excludes it (LAB_EXCLUDE_PLAN).
@@ -599,6 +605,8 @@ try {
   // disjoint slice, so two runners never submit the same lab.
   if (offset) pending = pending.slice(offset);
   if (limit) pending = pending.slice(0, limit);
+
+  if (assignmentId && pending.length !== 1) throw Error(`Assignment ${assignmentId} not found in ${kind} queue`);
 
   log({ event: 'queue', tag, courseId, pending: pending.length, concurrency, offset });
 
@@ -642,6 +650,9 @@ try {
     error: results.filter((x) => x.status === 'error').length,
     total: results.length,
   });
+  if (env.LAB_FAIL_ON_MISSING === '1' && (missing.length || results.some((r) => ['error', 'unverified'].includes(r.status)))) {
+    process.exitCode = 1;
+  }
 } finally {
   await browser.close();
 }
