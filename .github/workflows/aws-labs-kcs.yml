@@ -1,0 +1,120 @@
+name: AWS re/Start - labs and Knowledge Checks
+
+# One job per student account, all jobs in parallel. Each job:
+#   1. logs into Canvas and saves the session
+#   2. answers every Knowledge Check that is not yet at 100
+#   3. starts -> waits for ready -> submits -> exits every remaining lab
+#   4. verifies the result against the Canvas API (the only source of truth)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  labs-and-kcs:
+    name: ${{ matrix.account }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - account: acct4
+            course_id: "4723"
+            email: shivansh22rdps@gmail.com
+            password_secret: PW_ACCT4
+          - account: acct5
+            course_id: "4721"
+            email: vanshikaj776@gmail.com
+            password_secret: PW_ACCT5
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Locate Chrome
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then
+            echo "::error::no Chrome binary on this runner"
+            exit 1
+          fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+
+      - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ matrix.email }}
+          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+          CCET_STATE: ${{ github.workspace }}/state.json
+          HEADFUL: "1"
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+
+      - name: Knowledge Checks
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ matrix.course_id }}
+          CCET_EMAIL: ${{ matrix.email }}
+          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+          KC_LIMIT: "0"
+          KC_PASSES: "3"
+          KC_REPORT: ${{ github.workspace }}/kc-report.json
+          HEADFUL: "1"
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs \
+            | tee "${{ github.workspace }}/kc.log"
+
+      - name: Labs
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ matrix.course_id }}
+          CCET_EMAIL: ${{ matrix.email }}
+          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+          LAB_CONCURRENCY: "5"
+          LAB_KIND: lab
+          LAB_LIMIT: "0"
+          LAB_READY_TIMEOUT: "900000"
+          LAB_CANVAS_WAIT: "60000"
+          HEADFUL: "1"
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs \
+            | tee "${{ github.workspace }}/labs.log"
+
+      - name: Verify against Canvas
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ matrix.course_id }}
+          LABS_EXPECT: "59"
+          KCS_EXPECT: "91"
+          VERIFY_REPORT: ${{ github.workspace }}/verification.json
+          HEADFUL: "1"
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs \
+            | tee "${{ github.workspace }}/verify.log"
+
+      - name: Upload report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: report-${{ matrix.account }}
+          path: |
+            ${{ github.workspace }}/verification.json
+            ${{ github.workspace }}/kc-report.json
+            ${{ github.workspace }}/kc.log
+            ${{ github.workspace }}/labs.log
+            ${{ github.workspace }}/verify.log
+          if-no-files-found: warn

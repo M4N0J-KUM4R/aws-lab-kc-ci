@@ -1,0 +1,86 @@
+// Final state check, straight from the Canvas API. This is the only evidence
+// that counts: the workbench UI and the Vocareum side are not proof.
+//
+// LABS_EXPECT / KCS_EXPECT are the targets; LABS_STRICT=1 also requires every
+// lab to carry a score (a lab can be submitted and still be ungraded).
+import fs from 'fs';
+import { launch } from './browser.mjs';
+
+const env = process.env;
+const statePath = env.CCET_STATE;
+const courseId = Number(env.CCET_COURSE_ID);
+const labsExpect = Number(env.LABS_EXPECT || 59);
+const kcsExpect = Number(env.KCS_EXPECT || 91);
+const strict = env.LABS_STRICT === '1';
+
+if (!statePath || !fs.existsSync(statePath) || !courseId) {
+  console.error('Set CCET_STATE and CCET_COURSE_ID.');
+  process.exit(2);
+}
+
+const browser = await launch();
+try {
+  const ctx = await browser.newContext({ storageState: statePath });
+  const page = await ctx.newPage();
+  await page.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
+    { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+  const all = await page.evaluate(async (cid) => {
+    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`, out = [];
+    while (url) {
+      const r = await fetch(url, { credentials: 'include' });
+      if (!r.ok) throw Error('Canvas ' + r.status);
+      out.push(...(await r.json()));
+      url = (r.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
+    }
+    return out.map((a) => ({
+      id: a.id, name: a.name, tool: (a.external_tool_tag_attributes || {}).url || '',
+      score: a.submission?.score, ws: a.submission?.workflow_state, at: a.submission?.submitted_at,
+    }));
+  }, courseId);
+
+  const voc = all.filter((a) => /vocareum/.test(a.tool));
+  const labs = voc.filter((a) => /-Lab\b/.test(a.name));
+  const acts = voc.filter((a) => /-Activity\b/.test(a.name));
+  const kcs = all.filter((a) => /^KC\b/.test(a.name));
+  const scored = (a) => a.score !== null && a.score !== undefined && Number(a.score) > 0;
+  const submitted = (a) => !!a.at || ['submitted', 'graded', 'pending_review'].includes(a.ws || '');
+
+  const bucket = (arr) => ({
+    total: arr.length,
+    scored: arr.filter(scored).length,
+    submitted: arr.filter((a) => submitted(a) && !scored(a)).length,
+    notSubmitted: arr.filter((a) => !submitted(a)).map((a) => `${a.id}:${a.name}`),
+  });
+
+  const labsState = bucket(labs);
+  const actsState = bucket(acts);
+  const kcsState = {
+    total: kcs.length,
+    at100: kcs.filter((a) => a.score === 100).length,
+    other: kcs.filter((a) => a.score !== 100)
+      .map((a) => `${a.id}:${a.name}:${JSON.stringify(a.score)}`),
+  };
+
+  const report = {
+    event: 'verify',
+    courseId,
+    labs: { ...labsState, done: labsState.scored + labsState.submitted },
+    activities: { ...actsState, done: actsState.scored + actsState.submitted },
+    kcs: kcsState,
+  };
+
+  const labsDone = labsState.scored + labsState.submitted;
+  const problems = [];
+  if (labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
+  if (strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
+  if (kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
+
+  report.ok = problems.length === 0;
+  report.problems = problems;
+  console.log(JSON.stringify(report, null, 1));
+  if (env.VERIFY_REPORT) fs.writeFileSync(env.VERIFY_REPORT, JSON.stringify(report, null, 1));
+  process.exitCode = report.ok ? 0 : 1;
+} finally {
+  await browser.close();
+}

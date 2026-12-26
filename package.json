@@ -1,0 +1,16 @@
+{
+  "name": "aws-restart-labs-kc-ci",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Canvas/Vocareum automation: complete the AWS re/Start labs and Knowledge Checks for a student account, from GitHub Actions.",
+  "scripts": {
+    "login": "node scripts/login.mjs",
+    "kcs": "node scripts/run-kcs.mjs",
+    "labs": "node scripts/run-labs.mjs",
+    "verify": "node scripts/verify.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.58.2"
+  }
+}

@@ -1,0 +1,620 @@
+// Concurrent Vocareum lab runner (labs + activities).
+//
+// Directive: no provisioning work. Per lab -> open the workbench, Start Lab,
+// wait until the sandbox reports READY, Submit, confirm, then End Lab and exit.
+// Several labs run at once so the waiting overlaps.
+//
+// Readiness is read from Vocareum's own endpoint, not from the DOM:
+//   GET /util/vcput.php?a=labready&stepid=..  ->  "Lab status: ready"
+// The credentials endpoint (a=getaws) publishes AWS keys BEFORE the VM is up,
+// so it must NOT be used as the ready signal: submitting then answers
+// "The lab is still Loading. Please wait until the Lab is Ready."
+//
+// Submit is a POST to a=submitAssignmentStep whose JSON reply says whether it
+// worked, so a "still loading" reply is retried instead of being swallowed.
+//
+// Controls on the editor page: #startawslab, #endawslab, #btn-submitasn.
+// Every worker owns one popup and one stepid, so no worker can touch
+// another's lab.
+//
+// Canvas is the truth: a lab counts only when its submission is recorded.
+//
+// Usage:
+//   CCET_STATE=... CCET_COURSE_ID=... LAB_CONCURRENCY=3 LAB_KIND=lab \
+//   CCET_TAG=a1 node run-vocab-conc.mjs
+import fs from 'fs';
+import { launch } from './browser.mjs';
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const env = process.env;
+
+const statePath = env.CCET_STATE;
+const courseId = Number(env.CCET_COURSE_ID);
+const concurrency = Math.max(1, Number(env.LAB_CONCURRENCY || 3));
+const limit = Number(env.LAB_LIMIT || 0);
+const offset = Number(env.LAB_OFFSET || 0);
+const kind = env.LAB_KIND || 'both';
+const tag = env.CCET_TAG || process.argv[2] || '';
+const readyTimeout = Number(env.LAB_READY_TIMEOUT || 900000);
+// How long to wait for Canvas to show the submission. Vocareum already
+// answered success:true, so this is a short confirmation, not the gate.
+const canvasWaitMs = Number(env.LAB_CANVAS_WAIT || 45000);
+// A lab can be submitted to Vocareum and yet never carry a score ("Total score
+// -/1 submission" on the Grades tab): the submission landed but the grade
+// passback did not. LAB_FORCE_RESUBMIT makes the runner drive such a lab a
+// second time instead of skipping it as already-submitted.
+const forceResubmit = env.LAB_FORCE_RESUBMIT === '1';
+
+if (!statePath || !fs.existsSync(statePath) || !Number.isInteger(courseId) || courseId <= 0) {
+  console.error('Set CCET_STATE and CCET_COURSE_ID.');
+  process.exit(2);
+}
+
+const log = (o) => console.log(JSON.stringify(o));
+
+// A stray rejection must never take a whole batch down.
+process.on('unhandledRejection', (e) => {
+  console.log(JSON.stringify({ event: 'unhandled-rejection', error: String(e).slice(0, 200) }));
+});
+
+async function allAssignments(page) {
+  return await page.evaluate(async (cid) => {
+    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`;
+    const all = [];
+    while (url) {
+      const r = await fetch(url, { credentials: 'include' });
+      // 401 means the Canvas session expired; the caller re-logs in.
+      if (r.status === 401) throw Error('SESSION_EXPIRED');
+      if (!r.ok) throw Error(`Canvas assignments HTTP ${r.status}`);
+      all.push(...(await r.json()));
+      url = (r.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
+    }
+    return all.map((a) => ({
+      id: a.id,
+      name: a.name,
+      tool: (a.external_tool_tag_attributes || {}).url || '',
+      submission: a.submission && {
+        workflow_state: a.submission.workflow_state,
+        score: a.submission.score,
+        submitted_at: a.submission.submitted_at,
+      },
+    }));
+  }, courseId);
+}
+
+async function submission(page, id) {
+  return await page.evaluate(async ({ courseId, id }) => {
+    const r = await fetch(`/api/v1/courses/${courseId}/assignments/${id}?include[]=submission`,
+      { credentials: 'include' });
+    if (r.status === 401) throw Error('SESSION_EXPIRED');
+    if (!r.ok) throw Error(`Canvas submission HTTP ${r.status}`);
+    const s = (await r.json()).submission || {};
+    return { workflow_state: s.workflow_state, submitted_at: s.submitted_at, score: s.score };
+  }, { courseId, id });
+}
+
+const isSubmitted = (s) => !!(s && (s.submitted_at || (s.score !== null && s.score !== undefined)
+  || ['submitted', 'graded', 'pending_review'].includes(s.workflow_state)));
+const isScored = (s) => !!(s && s.score !== null && s.score !== undefined && Number(s.score) > 0);
+
+const scopeOf = (url) => ({
+  asnid: (url.match(/asnid=(\d+)/) || [])[1] || null,
+  stepid: (url.match(/stepid=(\d+)/) || [])[1] || null,
+});
+
+/** Frames of THIS lab only: its own popup. */
+function ownFrames(popup) {
+  const out = [];
+  try { for (const f of popup.frames()) out.push(f); } catch { /* */ }
+  return out;
+}
+
+/**
+ * The lab's own state, from Vocareum's endpoints.
+ *  ready        - labready says "Lab status: ready" and the session is alive
+ *  starting     - the sandbox is still being created
+ *  not-started  - no session yet
+ *  ended        - a session existed but is gone
+ *  session-lost - another launch clobbered our Vocareum session
+ */
+async function labState(popup, scope) {
+  const stepid = scope.stepid;
+  if (!stepid) return { state: 'unknown', raw: '' };
+  for (const f of ownFrames(popup)) {
+    const r = await f.evaluate(async (sid) => {
+      const get = async (a) => {
+        try {
+          const res = await fetch(`/util/vcput.php?a=${a}&stepid=${sid}&version=0&mode=s&type=1`,
+            { credentials: 'include' });
+          return (await res.text()).replace(/\s+/g, ' ').slice(0, 320);
+        } catch (e) { return 'ERR ' + String(e).slice(0, 100); }
+      };
+      return { labready: await get('labready'), getaws: await get('getaws') };
+    }, stepid).catch(() => null);
+    if (!r || r.labready === undefined) continue;
+    const lr = r.labready || '';
+    const ga = r.getaws || '';
+    if (/signup\.php|form=login|signin/i.test(ga + lr)) return { state: 'session-lost', raw: (ga || lr).slice(0, 120) };
+    if (/Lab status:\s*ready/i.test(lr)) {
+      if (/AWS CLI:/i.test(ga)) return { state: 'ready', raw: lr.slice(0, 120) };
+      if (/ended/i.test(ga)) return { state: 'ended', raw: ga.slice(0, 120) };
+      return { state: 'ready', raw: lr.slice(0, 120) };
+    }
+    if (/in creation|starting|provisioning|pending|shutting down/i.test(lr)) {
+      return { state: 'starting', raw: lr.slice(0, 120) };
+    }
+    if (/not started/i.test(lr + ga)) return { state: 'not-started', raw: (lr || ga).slice(0, 120) };
+    if (/ended/i.test(lr + ga)) return { state: 'ended', raw: (lr || ga).slice(0, 120) };
+    return { state: 'unknown', raw: (lr || ga).slice(0, 120) };
+  }
+  return { state: 'unknown', raw: '' };
+}
+
+let lastClickError = '';
+
+/** Click a control by id (optionally filtered by text) inside this lab. */
+async function clickOwn(popup, selector, textRe) {
+  for (const f of ownFrames(popup)) {
+    try {
+      const loc = f.locator(selector);
+      const n = await loc.count();
+      for (let i = 0; i < n; i++) {
+        const el = loc.nth(i);
+        if (textRe) {
+          const t = await el.innerText().catch(() => '');
+          if (!textRe.test(t || '')) continue;
+        }
+        if (await el.isVisible().catch(() => false)) {
+          try {
+            await el.click({ timeout: 25000 });
+          } catch (e) {
+            lastClickError = String(e).split('\n')[0].slice(0, 160);
+            await el.click({ timeout: 8000, force: true }).catch(() => {});
+          }
+          return true;
+        }
+      }
+    } catch { /* next frame */ }
+  }
+  return false;
+}
+
+/** Text-driven click. The label is the element's own text only. */
+async function clickByText(popup, re) {
+  for (const f of ownFrames(popup)) {
+    const hit = await f.evaluate((rx) => {
+      const r = new RegExp(rx.source, rx.flags);
+      const els = [...document.querySelectorAll('a, button, input[type=button], input[type=submit], div[id]')];
+      const e = els.find((x) => {
+        const t = ((x.textContent || '') + ' ' + (x.value || '')).replace(/\s+/g, ' ').trim();
+        return t.length > 0 && t.length < 60 && r.test(t);
+      });
+      if (!e) return null;
+      const tag = `${e.tagName}#${e.id || ''}`;
+      e.click();
+      return tag;
+    }, re).catch(() => null);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+/** Call a page function if it exists, else click its element. */
+async function invoke(popup, fnName, selector, args = []) {
+  for (const f of ownFrames(popup)) {
+    const r = await f.evaluate(({ fnName, args }) => {
+      if (typeof window[fnName] === 'function') {
+        try { window[fnName](...args); return `fn:${fnName}`; } catch (e) { return 'err:' + String(e).slice(0, 80); }
+      }
+      const el = document.querySelector(selector);
+      if (!el) return null;
+      el.click();
+      return `el:${selector}`;
+    }, { fnName, args }).catch(() => null);
+    if (r && !r.startsWith('err:')) return r;
+  }
+  return null;
+}
+
+/**
+ * The submit / end-lab confirmation is a bootbox that only appears after a
+ * round-trip, so WAIT for its "Yes" button (data-handler="0") instead of
+ * checking once.
+ */
+async function confirmDialog(popup, waitMs = 30000) {
+  const deadline = Date.now() + waitMs;
+  while (Date.now() < deadline) {
+    for (const f of ownFrames(popup)) {
+      try {
+        const yes = f.locator(
+          '.bootbox a[data-handler="0"], .bootbox .modal-footer a[data-handler="0"], .bootbox a.vocbtn-action'
+        ).first();
+        if (await yes.count() && await yes.isVisible().catch(() => false)) {
+          await yes.click({ timeout: 20000 });
+          return 'bootbox-yes';
+        }
+        const any = f.locator('a[data-handler="0"], a.vocbtn-action').first();
+        if (await any.count() && await any.isVisible().catch(() => false)) {
+          const t = await any.innerText().catch(() => '');
+          if (/^\s*(yes|ok|submit|confirm)\s*$/i.test(t || '')) {
+            await any.click({ timeout: 20000 });
+            return `text:${t.trim()}`;
+          }
+        }
+      } catch { /* next frame */ }
+    }
+    await sleep(1000);
+  }
+  return null;
+}
+
+/** Close the Start Lab progress modal and friends; they sit over the buttons. */
+async function dismissOverlays(popup) {
+  for (const f of ownFrames(popup)) {
+    try {
+      const closed = await f.evaluate(() => {
+        const modals = [...document.querySelectorAll('.modal')].filter(
+          (m) => m.offsetParent !== null && !m.classList.contains('bootbox'));
+        let n = 0;
+        for (const m of modals) {
+          const c = m.querySelector('.close, .btn-close, [data-dismiss="modal"]');
+          if (c) { c.click(); n++; }
+        }
+        return n;
+      });
+      if (closed) return closed;
+    } catch { /* next frame */ }
+  }
+  return 0;
+}
+
+async function dismissStateModal(popup) {
+  for (const f of ownFrames(popup)) {
+    try {
+      const ok = f.locator('#clabsStateModal_ok').first();
+      if (await ok.count() && await ok.isVisible().catch(() => false)) {
+        await ok.click({ timeout: 10000 }).catch(() => {});
+        return true;
+      }
+    } catch { /* next frame */ }
+  }
+  return false;
+}
+
+/**
+ * Open the lab's workbench popup. Vocareum keeps one session cookie per
+ * student account, so parallel LTI launches can clobber each other and send a
+ * popup to the signup page; a staggered retry fixes that.
+ */
+async function openPopup(canvas) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const popupPromise = canvas.waitForEvent('popup', { timeout: 90000 });
+    // If the click below fails, this promise is never awaited and would reject
+    // later as an unhandled rejection, taking the whole runner down.
+    popupPromise.catch(() => {});
+    let clicked = false;
+    try {
+      await canvas.frameLocator('iframe[src*="tool_launch"]')
+        .getByRole('button', { name: /^Load .* in a new window$/ }).click({ timeout: 60000 });
+      clicked = true;
+    } catch (e) {
+      lastClickError = String(e).split('\n')[0].slice(0, 160);
+    }
+    if (!clicked) { await sleep(3000); continue; }
+    const popup = await popupPromise;
+    popup.on('dialog', async (d) => { await d.accept().catch(() => {}); });
+    await popup.waitForFunction(() => document.body && document.body.innerText.length > 10,
+      { timeout: 120000, polling: 500 }).catch(() => {});
+    if (/stepid=/.test(popup.url())) return popup;
+    await popup.close().catch(() => {});
+    await sleep(3000 + attempt * 4000);
+  }
+  throw Error('popup never reached the workbench');
+}
+
+async function runOne(context, verifier, assignment) {
+  const { id, name } = assignment;
+  let canvas = null;
+  let popup = null;
+  const t0 = Date.now();
+  const notes = [];
+  const V = { submitOk: null, submitMsg: '', submitAt: 0 };
+  try {
+    canvas = await context.newPage();
+    await canvas.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${id}`,
+      { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+    const before = await submission(canvas, id).catch(async (e) => {
+      if (String(e).includes('SESSION_EXPIRED')) {
+        await relogin(context);
+        await canvas.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${id}`,
+          { waitUntil: 'domcontentloaded', timeout: 60000 });
+        return submission(canvas, id);
+      }
+      throw e;
+    });
+    if (isScored(before)) return { name, id, status: 'already-scored', score: before.score };
+    if (isSubmitted(before) && !forceResubmit) return { name, id, status: 'already-submitted', submission: before };
+    if (isSubmitted(before)) notes.push('force-resubmit');
+
+    popup = await openPopup(canvas);
+    popup.on('response', async (r) => {
+      if (/submitAssignmentStep/i.test(r.url())) {
+        let b = '';
+        try { b = (await r.text()).replace(/\s+/g, ' ').slice(0, 240); } catch { /* */ }
+        try {
+          const j = JSON.parse(b);
+          V.submitOk = j.success === true || j.success === 'true';
+          V.submitMsg = String(j.msg || '').slice(0, 160);
+        } catch {
+          V.submitOk = /"success"\s*:\s*true/i.test(b);
+          V.submitMsg = b.slice(0, 160);
+        }
+        V.submitAt = Date.now();
+        log({ event: 'vocareum', id, submit: V.submitOk, msg: V.submitMsg });
+      }
+    });
+    await sleep(1500);
+
+    let scope = scopeOf(popup.url());
+    if (!scope.stepid) throw Error(`no stepid in ${popup.url()}`);
+
+    // Some labs (the PF "Practitioner Fundamentals" ones) have no sandbox at
+    // all: no Start Lab button and labready stays "not started" forever.
+    // Those are submitted directly.
+    const hasStart = await (async () => {
+      for (const f of ownFrames(popup)) {
+        const n = await f.locator('#startawslab').count().catch(() => 0);
+        if (n) return true;
+      }
+      return false;
+    })();
+    const docLab = !hasStart;
+    if (docLab) notes.push('doc-lab');
+
+    // --- start ---
+    let st = await labState(popup, scope);
+    if (!docLab && st.state !== 'ready') {
+      const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
+        || await clickOwn(popup, '#startawslab')
+        || await clickOwn(popup, '#launchclabsbtn')
+        || await clickByText(popup, /start\s*lab/i);
+      notes.push(`start:${hit || 'none'}`);
+      if (hit) { await sleep(2000); await confirmDialog(popup, 8000); await dismissOverlays(popup); }
+    }
+
+    // --- wait until the sandbox is ready ---
+    const begin = Date.now();
+    let ready = docLab;
+    let lastState = '';
+    let lastKick = 0;
+    while (!docLab && Date.now() - begin < readyTimeout) {
+      st = await labState(popup, scope);
+      if (st.state !== lastState) {
+        log({ event: 'status', tag, name, state: st.state, raw: st.raw });
+        lastState = st.state;
+      }
+      if (st.state === 'ready') { ready = true; break; }
+      if (st.state === 'session-lost') {
+        await popup.close().catch(() => {});
+        popup = await openPopup(canvas);
+        scope = scopeOf(popup.url());
+        notes.push('relaunch');
+        lastState = '';
+        await sleep(3000);
+        continue;
+      }
+      // The start click can be swallowed by the Start Lab progress modal, and a
+      // session that ended has to be started again.
+      if ((st.state === 'not-started' || st.state === 'ended')
+        && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
+        lastKick = Date.now();
+        await dismissOverlays(popup);
+        await dismissStateModal(popup);
+        const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
+          || await clickOwn(popup, '#startawslab')
+          || await clickByText(popup, /start\s*lab/i);
+        if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
+      }
+      await sleep(5000);
+    }
+    if (!ready) throw Error(`not ready after ${Math.round((Date.now() - begin) / 1000)}s`);
+    if (docLab) await sleep(3000);
+
+    // --- submit (retry while Vocareum says the lab is still loading) ---
+    let sub = null;
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      await dismissStateModal(popup);
+      await dismissOverlays(popup);
+      lastClickError = '';
+      V.submitOk = null;
+      V.submitMsg = '';
+      V.submitAt = 0;
+      let clicked = await clickOwn(popup, '#btn-submitasn');
+      if (!clicked) {
+        clicked = !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
+          || !!(await clickByText(popup, /submit/i));
+      }
+      if (!clicked) throw Error('submit control not found');
+      notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' err:' + lastClickError : ''}`);
+      await confirmDialog(popup);
+
+      // Wait for the endpoint's answer.
+      for (let w = 0; w < 40 && V.submitAt === 0; w++) await sleep(1000);
+      if (V.submitOk) break;
+      if (/still loading|not started/i.test(V.submitMsg || '')) {
+        notes.push(`retry:${V.submitMsg.slice(0, 40)}`);
+        await sleep(20000);
+        continue;
+      }
+      // Unknown answer: let Canvas be the judge before retrying.
+      for (let i = 0; i < 12; i++) {
+        sub = await submission(verifier, id).catch(() => null);
+        if (isSubmitted(sub)) break;
+        await sleep(5000);
+      }
+      if (isSubmitted(sub)) break;
+      notes.push(`retry:${(V.submitMsg || 'no answer').slice(0, 40)}`);
+      await sleep(8000);
+    }
+
+    // --- confirm in Canvas (short: Vocareum already answered success) ---
+    const confirmDeadline = Date.now() + canvasWaitMs;
+    while (Date.now() < confirmDeadline) {
+      sub = await submission(verifier, id).catch(() => null);
+      if (isSubmitted(sub)) break;
+      await sleep(4000);
+    }
+    const vocabOk = V.submitOk === true;
+
+    // --- exit the lab ---
+    if (!docLab) {
+      await invoke(popup, 'endawslab', '#endawslab', [1])
+        || await clickOwn(popup, '#endawslab')
+        || await clickOwn(popup, '#endclabsbtn')
+        || await clickByText(popup, /end\s*lab/i);
+      await sleep(2500);
+      await confirmDialog(popup);
+      await sleep(1500);
+      await clickByText(popup, /^\s*yes\s*$/i);
+    }
+    await dismissOverlays(popup);
+    await dismissStateModal(popup);
+
+    const final = sub;
+
+    return {
+      name, id,
+      status: isSubmitted(sub) ? 'submitted' : (vocabOk ? 'vocab-ok' : 'unverified'),
+      score: final ? final.score : null,
+      notes,
+      elapsed_s: Math.round((Date.now() - t0) / 1000),
+    };
+  } catch (e) {
+    return {
+      name, id, status: 'error', error: String(e).slice(0, 300), notes,
+      elapsed_s: Math.round((Date.now() - t0) / 1000),
+    };
+  } finally {
+    if (popup && !popup.isClosed()) await popup.close().catch(() => {});
+    if (canvas && !canvas.isClosed()) await canvas.close().catch(() => {});
+  }
+}
+
+const browser = await launch();
+
+/** Canvas student sessions expire; log back in and continue. */
+async function relogin(context) {
+  const { CCET_EMAIL: email, CCET_PASSWORD: password } = env;
+  if (!email || !password) return false;
+  const p = await context.newPage();
+  try {
+    await p.goto('https://awsrestart.instructure.com/login/canvas', { waitUntil: 'domcontentloaded', timeout: 60000 });
+    await p.getByRole('textbox', { name: 'Email' }).fill(email);
+    await p.getByRole('textbox', { name: 'Password' }).fill(password);
+    await p.getByRole('button', { name: 'Log In' }).click({ noWaitAfter: true });
+    await p.waitForURL((u) => !u.pathname.includes('/login/'), { timeout: 60000 });
+    log({ event: 'relogin', tag });
+    return true;
+  } catch (e) {
+    log({ event: 'relogin-failed', tag, error: String(e).slice(0, 160) });
+    return false;
+  } finally {
+    await p.close().catch(() => {});
+  }
+}
+
+try {
+  const context = await browser.newContext({ storageState: statePath });
+  const verifier = await context.newPage();
+  await verifier.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
+    { waitUntil: 'domcontentloaded', timeout: 60000 });
+
+  let all;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      all = await allAssignments(verifier);
+      break;
+    } catch (e) {
+      if (!String(e).includes('SESSION_EXPIRED')) throw e;
+      if (!await relogin(context)) throw e;
+      await verifier.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
+        { waitUntil: 'domcontentloaded', timeout: 60000 });
+    }
+  }
+  if (!all) throw Error('could not read the assignment list');
+  let pending = all.filter((a) => /vocareum\.com/.test(a.tool || ''));
+  if (kind === 'lab') pending = pending.filter((a) => /-Lab\b/.test(a.name || ''));
+  else if (kind === 'activity') pending = pending.filter((a) => /-Activity\b/.test(a.name || ''));
+  pending = pending.filter((a) => !isScored(a.submission));
+  // A second runner for the same account works from the same pending list, so
+  // it must be told which ids the first runner took: the first writes its plan
+  // (LAB_PLAN_OUT) and the second excludes it (LAB_EXCLUDE_PLAN).
+  if (env.LAB_PLAN_OUT) {
+    try { fs.writeFileSync(env.LAB_PLAN_OUT, JSON.stringify(pending.map((a) => a.id))); }
+    catch (e) { log({ event: 'plan-write-failed', error: String(e).slice(0, 120) }); }
+  }
+  if (env.LAB_EXCLUDE_PLAN && fs.existsSync(env.LAB_EXCLUDE_PLAN)) {
+    try {
+      const taken = new Set(JSON.parse(fs.readFileSync(env.LAB_EXCLUDE_PLAN, 'utf8')));
+      pending = pending.filter((a) => !taken.has(a.id));
+    } catch (e) { log({ event: 'plan-read-failed', error: String(e).slice(0, 120) }); }
+  }
+  // LAB_PLAN_IN restricts this runner to an explicit id list, so two runners on
+  // the same account never submit the same lab.
+  if (env.LAB_PLAN_IN && fs.existsSync(env.LAB_PLAN_IN)) {
+    try {
+      const want = new Set(JSON.parse(fs.readFileSync(env.LAB_PLAN_IN, 'utf8')));
+      pending = pending.filter((a) => want.has(a.id));
+    } catch (e) { log({ event: 'plan-read-failed', error: String(e).slice(0, 120) }); }
+  }
+  // LAB_OFFSET/LAB_LIMIT let a second runner for the same account take a
+  // disjoint slice, so two runners never submit the same lab.
+  if (offset) pending = pending.slice(offset);
+  if (limit) pending = pending.slice(0, limit);
+
+  log({ event: 'queue', tag, courseId, pending: pending.length, concurrency, offset });
+
+  let index = 0;
+  const results = [];
+  async function worker(w) {
+    // Stagger the launches: Vocareum keeps one session cookie per account.
+    await sleep(w * 8000);
+    while (true) {
+      const i = index++;
+      if (i >= pending.length) break;
+      let r;
+      try {
+        r = await runOne(context, verifier, pending[i]);
+      } catch (e) {
+        // One bad lab must not stop the batch.
+        r = { name: pending[i].name, id: pending[i].id, status: 'error', error: String(e).slice(0, 300) };
+      }
+      results.push(r);
+      log(r);
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, (_, w) => worker(w)));
+
+  // Reconciliation: Canvas is the truth. Re-read every lab we touched and
+  // report the ones whose submission never landed, so they can be redone.
+  await sleep(20000);
+  const touched = new Set(results.map((r) => r.id));
+  const after = await allAssignments(verifier);
+  const missing = after.filter((a) => touched.has(a.id) && !isScored(a.submission)
+    && !isSubmitted(a.submission)).map((a) => `${a.id}:${a.name}`);
+  const landed = after.filter((a) => touched.has(a.id) && isScored(a.submission)).length;
+  log({ event: 'reconcile', tag, landed, missing: missing.length, missingIds: missing.slice(0, 40) });
+
+  log({
+    event: 'summary', tag,
+    submitted: results.filter((x) => x.status === 'submitted').length,
+    vocabOk: results.filter((x) => x.status === 'vocab-ok').length,
+    alreadyScored: results.filter((x) => x.status === 'already-scored').length,
+    unverified: results.filter((x) => x.status === 'unverified').length,
+    error: results.filter((x) => x.status === 'error').length,
+    total: results.length,
+  });
+} finally {
+  await browser.close();
+}

@@ -1,0 +1,6 @@
+node_modules/
+state.json
+*.log
+kc-report.json
+verification.json
+.DS_Store
