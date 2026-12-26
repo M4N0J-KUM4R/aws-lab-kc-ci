@@ -79,5 +79,131 @@
     "labs_expect": 59,
     "activities_expect": 11,
     "kcs_expect": 91
+  },
+  {
+    "account": "r40_agarwalprax",
+    "course_id": 4722,
+    "email": "agarwalprax@gmail.com",
+    "password_secret": "PW_R40_AGARWALPRAX",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r41_chandrashekher_prasad04",
+    "course_id": 4720,
+    "email": "chandrashekher.prasad04@gmail.com",
+    "password_secret": "PW_R41_CHANDRASHEKHER_PRASAD04",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r42_tanish10e42",
+    "course_id": 4720,
+    "email": "tanish10e42@gmail.com",
+    "password_secret": "PW_R42_TANISH10E42",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r43_jalajgoel08",
+    "course_id": 4723,
+    "email": "jalajgoel08@gmail.com",
+    "password_secret": "PW_R43_JALAJGOEL08",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r44_kabirbhartisheetal",
+    "course_id": 4723,
+    "email": "kabirbhartisheetal@gmail.com",
+    "password_secret": "PW_R44_KABIRBHARTISHEETAL",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r45_harshitagupta5468",
+    "course_id": 4720,
+    "email": "harshitagupta5468@gmail.com",
+    "password_secret": "PW_R45_HARSHITAGUPTA5468",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r46_nishantanshu56",
+    "course_id": 4723,
+    "email": "nishantanshu56@gmail.com",
+    "password_secret": "PW_R46_NISHANTANSHU56",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r50_jiyaachugh",
+    "course_id": 4720,
+    "email": "jiyaachugh@gmail.com",
+    "password_secret": "PW_R50_JIYAACHUGH",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r52_prachi295delhi",
+    "course_id": 4721,
+    "email": "prachi295delhi@gmail.com",
+    "password_secret": "PW_R52_PRACHI295DELHI",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r53_jainatishay103",
+    "course_id": 4723,
+    "email": "jainatishay103@gmail.com",
+    "password_secret": "PW_R53_JAINATISHAY103",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r54_saumya_2214702024",
+    "course_id": 4721,
+    "email": "saumya.2214702024@maims.ac.in",
+    "password_secret": "PW_R54_SAUMYA_2214702024",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r57_dawarpratham8",
+    "course_id": 4723,
+    "email": "dawarpratham8@gmail.com",
+    "password_secret": "PW_R57_DAWARPRATHAM8",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r58_sameerparihar2005",
+    "course_id": 4723,
+    "email": "sameerparihar2005@gmail.com",
+    "password_secret": "PW_R58_SAMEERPARIHAR2005",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r59_kavyakapoor412",
+    "course_id": 4723,
+    "email": "kavyakapoor412@gmail.com",
+    "password_secret": "PW_R59_KAVYAKAPOOR412",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
   }
 ]
