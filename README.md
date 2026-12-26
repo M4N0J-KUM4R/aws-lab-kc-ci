@@ -1,6 +1,6 @@
 # AWS re/Start: labs and Knowledge Checks, from GitHub Actions
 
-Automates one student account of the AWS re/Start course on Canvas + Vocareum:
+Automates multiple student accounts of the AWS re/Start course on Canvas + Vocareum:
 the labs are started, waited for, submitted and exited, and the Knowledge Checks
 are answered, with the result verified against the Canvas API.
 
@@ -14,8 +14,31 @@ are answered, with the result verified against the Canvas API.
 | `scripts/run-kcs.mjs` | KC lane: answers every KC that is not yet at 100 |
 | `scripts/run-labs.mjs` | lab lane: start -> ready -> submit -> exit, 5 workers |
 | `scripts/verify.mjs` | Canvas API check: labs submitted, KCs at 100 |
+| `accounts.json` | account/course roster and GitHub secret names (no passwords) |
+| `scripts/ci-matrix.mjs` | expands every account into KC and lab lanes |
 
-## Running it
+## GitHub Actions
+
+The workflow runs **KC and lab lanes independently for each account**. With the
+current two accounts, four jobs start in parallel; each lab lane opens up to five
+Vocareum labs concurrently. A final verification job per account runs after the
+lanes finish. Code pushes do not start jobs, preventing duplicate live lab
+sessions. Dispatch a run from the Actions tab or with:
+
+```bash
+gh workflow run aws-labs-kcs.yml --repo M4N0J-KUM4R/aws-lab-kc-ci
+```
+
+To rerun just one account, pass `-f accounts=acct4`. Re-dispatching an active
+account replaces its older lane jobs; Canvas progress is re-read so completed
+KCs/labs are skipped.
+
+To add an account, append one entry to `accounts.json` with a unique ID, Canvas
+course ID, email, secret name, and expected totals, then create its GitHub Actions
+secret containing the password. Do not commit passwords or `state.json`. The
+same workflow automatically creates the two new lanes and verification job.
+
+## Running one account locally
 
 ```bash
 npm install

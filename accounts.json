@@ -1,0 +1,18 @@
+[
+  {
+    "account": "acct4",
+    "course_id": 4723,
+    "email": "shivansh22rdps@gmail.com",
+    "password_secret": "PW_ACCT4",
+    "labs_expect": 59,
+    "kcs_expect": 91
+  },
+  {
+    "account": "acct5",
+    "course_id": 4721,
+    "email": "vanshikaj776@gmail.com",
+    "password_secret": "PW_ACCT5",
+    "labs_expect": 59,
+    "kcs_expect": 91
+  }
+]

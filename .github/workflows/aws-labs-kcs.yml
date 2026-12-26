@@ -1,126 +1,145 @@
 name: AWS re/Start - labs and Knowledge Checks
 
-# One job per student account, all jobs in parallel. Each job:
-#   1. logs into Canvas and saves the session
-#   2. answers every Knowledge Check that is not yet at 100
-#   3. starts -> waits for ready -> submits -> exits every remaining lab
-#   4. verifies the result against the Canvas API (the only source of truth)
+# Code pushes never launch duplicate student sessions. Add learners in accounts.json.
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      accounts:
+        description: 'Comma-separated account IDs from accounts.json (blank = all)'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 jobs:
-  labs-and-kcs:
-    name: ${{ matrix.account }}
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      work_matrix: ${{ steps.matrix.outputs.work_matrix }}
+      verify_matrix: ${{ steps.matrix.outputs.verify_matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: matrix
+        name: Build account and lane matrices
+        env:
+          ACCOUNT_FILTER: ${{ inputs.accounts }}
+        run: node scripts/ci-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  work:
+    needs: plan
+    name: ${{ matrix.account }} / ${{ matrix.lane }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - account: acct4
-            course_id: "4723"
-            email: shivansh22rdps@gmail.com
-            password_secret: PW_ACCT4
-          - account: acct5
-            course_id: "4721"
-            email: vanshikaj776@gmail.com
-            password_secret: PW_ACCT5
-
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.work_matrix) }}
+    concurrency:
+      group: aws-restart-${{ matrix.account }}-${{ matrix.lane }}
+      cancel-in-progress: true
+    env:
+      CCET_EMAIL: ${{ matrix.email }}
+      CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+      CCET_COURSE_ID: ${{ matrix.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      HEADFUL: '1'
     steps:
-      - name: Check out
-        uses: actions/checkout@v4
-
-      - name: Set up Node
-        uses: actions/setup-node@v4
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          node-version: "22"
-
+          node-version: '22'
+          cache: npm
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
-
-      - name: Locate Chrome and a display
+        run: npm ci --no-audit --no-fund
+      - name: Locate Chrome and display
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
-          if [ -z "$CHROME" ]; then
-            echo "::error::no Chrome binary on this runner"
-            exit 1
-          fi
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
           echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
           "$CHROME" --version
-          # Chrome runs headed under Xvfb: a real window is far less likely to
-          # trip the bot check than headless Chrome.
           if ! command -v xvfb-run >/dev/null 2>&1; then
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
-          xvfb-run --help >/dev/null && echo "xvfb-run OK"
-
       - name: Log into Canvas
-        env:
-          CCET_EMAIL: ${{ matrix.email }}
-          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
-          CCET_STATE: ${{ github.workspace }}/state.json
-          HEADFUL: "1"
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
-
+        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/login.mjs
       - name: Knowledge Checks
+        if: matrix.lane == 'kcs'
         env:
-          CCET_STATE: ${{ github.workspace }}/state.json
-          CCET_COURSE_ID: ${{ matrix.course_id }}
-          CCET_EMAIL: ${{ matrix.email }}
-          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
-          KC_LIMIT: "0"
-          KC_PASSES: "3"
+          KC_LIMIT: '0'
+          KC_PASSES: '3'
           KC_REPORT: ${{ github.workspace }}/kc-report.json
-          HEADFUL: "1"
         run: |
           set -o pipefail
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs \
-            | tee "${{ github.workspace }}/kc.log"
-
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-kcs.mjs | tee kc.log
       - name: Labs
+        if: matrix.lane == 'labs'
         env:
-          CCET_STATE: ${{ github.workspace }}/state.json
-          CCET_COURSE_ID: ${{ matrix.course_id }}
-          CCET_EMAIL: ${{ matrix.email }}
-          CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
-          LAB_CONCURRENCY: "5"
+          LAB_CONCURRENCY: '5'
           LAB_KIND: lab
-          LAB_LIMIT: "0"
-          LAB_READY_TIMEOUT: "900000"
-          LAB_CANVAS_WAIT: "60000"
-          HEADFUL: "1"
+          LAB_LIMIT: '0'
+          LAB_READY_TIMEOUT: '900000'
+          LAB_CANVAS_WAIT: '60000'
         run: |
           set -o pipefail
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs \
-            | tee "${{ github.workspace }}/labs.log"
-
-      - name: Verify against Canvas
-        env:
-          CCET_STATE: ${{ github.workspace }}/state.json
-          CCET_COURSE_ID: ${{ matrix.course_id }}
-          LABS_EXPECT: "59"
-          KCS_EXPECT: "91"
-          VERIFY_REPORT: ${{ github.workspace }}/verification.json
-          HEADFUL: "1"
-        run: |
-          set -o pipefail
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs \
-            | tee "${{ github.workspace }}/verify.log"
-
-      - name: Upload report
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-labs.mjs | tee labs.log
+      - name: Upload lane report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-${{ matrix.account }}
+          name: report-${{ matrix.account }}-${{ matrix.lane }}-${{ github.run_id }}
           path: |
-            ${{ github.workspace }}/verification.json
-            ${{ github.workspace }}/kc-report.json
-            ${{ github.workspace }}/kc.log
-            ${{ github.workspace }}/labs.log
-            ${{ github.workspace }}/verify.log
+            kc-report.json
+            kc.log
+            labs.log
+          if-no-files-found: warn
+
+  verify:
+    needs: [plan, work]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    name: ${{ matrix.account }} / verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.verify_matrix) }}
+    env:
+      CCET_EMAIL: ${{ matrix.email }}
+      CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+      CCET_COURSE_ID: ${{ matrix.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      LABS_EXPECT: ${{ matrix.labs_expect }}
+      KCS_EXPECT: ${{ matrix.kcs_expect }}
+      VERIFY_REPORT: ${{ github.workspace }}/verification.json
+      HEADFUL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Locate Chrome and display
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/login.mjs
+      - name: Verify against Canvas
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/verify.mjs | tee verify.log
+      - name: Upload verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: verification-${{ matrix.account }}-${{ github.run_id }}
+          path: |
+            verification.json
+            verify.log
           if-no-files-found: warn
