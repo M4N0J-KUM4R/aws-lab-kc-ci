@@ -116,6 +116,7 @@ jobs:
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Complete assigned KC
+        id: kc
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
@@ -123,8 +124,24 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs | tee kc.log
-      - name: Upload failed KC report
-        if: failure()
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Report KC outcome
+        if: always()
+        run: |
+          code="${{ steps.kc.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            echo '::error::The KC step produced no exit code'
+            exit 1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::${{ inputs.account }} batch ${{ matrix.batch }}: some Knowledge Checks are still below 100 (exit code $code)"
+            exit 1
+          fi
+          echo "${{ inputs.account }} batch ${{ matrix.batch }}: every assigned KC is at 100"
+      - name: Upload KC report
+        if: always()
         uses: actions/upload-artifact@v7
         with:
           name: kc-failure-${{ inputs.account }}-${{ matrix.batch }}-${{ github.run_id }}

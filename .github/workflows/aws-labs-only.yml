@@ -10,9 +10,12 @@ on:
       parallel:
         # Workers overlap sandbox readiness and share the account's Vocareum
         # cookies; the short LTI exchange is serialized to avoid session loss.
-        description: Concurrent lab/activity workers in one Vocareum session
+        # Measured ceiling: 12 workers complete 39 labs in ~18 min, while 30
+        # workers on one account produce zero submissions (the shared session
+        # dies). The step below clamps this input to 12.
+        description: Concurrent lab/activity workers in one Vocareum session (max 12)
         required: false
-        default: '20'
+        default: '12'
         type: string
       agree_terms:
         description: Accept Vocareum Terms of Use if this learner is prompted
@@ -43,7 +46,7 @@ jobs:
     runs-on: ${{ vars.LABS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 300
     outputs:
-      primary_outcome: ${{ steps.primary.outcome }}
+      primary_outcome: ${{ steps.outcome.outputs.primary_outcome }}
     concurrency:
       # One driver per student: a second dispatch for the same account waits
       # for the running one instead of cancelling it mid-flight. Cancelling a
@@ -52,7 +55,6 @@ jobs:
       cancel-in-progress: false
     env:
       CCET_STATE: ${{ github.workspace }}/state.json
-      LAB_CONCURRENCY: ${{ inputs.parallel }}
       LAB_KIND: both
       LAB_LIMIT: '0'
       LAB_LAUNCH_SPACING_MS: '3000'
@@ -76,6 +78,14 @@ jobs:
         env:
           ACCOUNT_ID: ${{ inputs.account }}
         run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - name: Set lab concurrency
+        run: |
+          parallel="${{ inputs.parallel }}"
+          if ! [[ "$parallel" =~ ^[0-9]+$ ]]; then parallel=12; fi
+          if [ "$parallel" -gt 12 ]; then parallel=12; fi
+          if [ "$parallel" -lt 1 ]; then parallel=1; fi
+          echo "LAB_CONCURRENCY=$parallel" >> "$GITHUB_ENV"
+          echo "lab workers for this account: $parallel"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -97,13 +107,15 @@ jobs:
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
       - name: Start, submit, and exit labs and activities
         id: primary
-        continue-on-error: true
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
       - name: Upload lab report
         if: always()
         uses: actions/upload-artifact@v7
@@ -111,6 +123,22 @@ jobs:
           name: labs-${{ inputs.account }}-${{ github.run_id }}
           path: labs.log
           if-no-files-found: warn
+      - name: Report lab outcome
+        id: outcome
+        if: always()
+        run: |
+          code="${{ steps.primary.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            echo '::error::The lab step produced no exit code'
+            echo 'primary_outcome=failure' >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::warning::${{ inputs.account }}: lab run ended with exit code $code; the repair lane retries the unscored labs"
+            echo 'primary_outcome=failure' >> "$GITHUB_OUTPUT"
+          else
+            echo 'primary_outcome=success' >> "$GITHUB_OUTPUT"
+          fi
 
   # A new runner gets a fresh browser and IP after a transient Vocareum or
   # Cloudflare failure. run-labs discovers only items still lacking a score.
@@ -124,7 +152,6 @@ jobs:
       cancel-in-progress: false
     env:
       CCET_STATE: ${{ github.workspace }}/state.json
-      LAB_CONCURRENCY: '4'
       LAB_KIND: both
       LAB_LIMIT: '0'
       LAB_LAUNCH_SPACING_MS: '3000'
@@ -143,6 +170,14 @@ jobs:
         env:
           ACCOUNT_ID: ${{ inputs.account }}
         run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - name: Set lab concurrency
+        run: |
+          parallel="${{ inputs.parallel }}"
+          if ! [[ "$parallel" =~ ^[0-9]+$ ]]; then parallel=12; fi
+          if [ "$parallel" -gt 12 ]; then parallel=12; fi
+          if [ "$parallel" -lt 1 ]; then parallel=1; fi
+          echo "LAB_CONCURRENCY=$parallel" >> "$GITHUB_ENV"
+          echo "lab workers for the repair lane: $parallel"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -158,6 +193,7 @@ jobs:
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Retry only unscored labs and activities
+        id: retry
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
@@ -165,6 +201,9 @@ jobs:
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee repair.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
       - name: Upload repair report
         if: always()
         uses: actions/upload-artifact@v7
@@ -172,6 +211,19 @@ jobs:
           name: lab-repair-${{ inputs.account }}-${{ github.run_id }}
           path: repair.log
           if-no-files-found: warn
+      - name: Report repair outcome
+        if: always()
+        run: |
+          code="${{ steps.retry.outputs.exit_code }}"
+          if [ -z "$code" ]; then
+            echo '::error::The repair step produced no exit code'
+            exit 1
+          fi
+          if [ "$code" != "0" ]; then
+            echo "::error::${{ inputs.account }}: labs are still unscored after the repair lane (exit code $code); the sandbox refused to start (Vocareum CREATE_FAILED is transient, retry the account)"
+            exit 1
+          fi
+          echo "${{ inputs.account }}: every lab and activity is now graded"
 
   verify:
     needs: [plan, labs, repair]
