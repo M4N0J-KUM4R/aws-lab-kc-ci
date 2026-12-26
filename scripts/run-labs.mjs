@@ -17,7 +17,7 @@
 // Every worker owns one popup and one stepid, so no worker can touch
 // another's lab.
 //
-// Canvas is the truth: a lab counts only when its submission is recorded.
+// Canvas is the truth: a lab counts only when it has a positive score.
 //
 // Usage:
 //   CCET_STATE=... CCET_COURSE_ID=... LAB_CONCURRENCY=3 LAB_KIND=lab \

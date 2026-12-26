@@ -12,7 +12,8 @@ are answered, with the result verified against the Canvas API.
 | `scripts/login.mjs` | logs into Canvas, saves the session to `state.json` |
 | `scripts/kc-batch.template.js` | the KC answering logic and the answer key |
 | `scripts/run-kcs.mjs` | KC lane: answers every KC that is not yet at 100 |
-| `scripts/run-labs.mjs` | lab lane: start -> ready -> submit -> exit, 5 workers |
+| `scripts/run-labs.mjs` | lab lane: start -> ready -> submit -> exit; configurable worker count |
+| `scripts/lab-status.mjs` | determines which labs still need a Canvas score |
 | `scripts/verify.mjs` | Canvas API check: labs submitted, KCs at 100 |
 | `accounts.json` | account/course roster and GitHub secret names (no passwords) |
 | `scripts/ci-matrix.mjs` | expands every account into KC and lab lanes |
@@ -43,17 +44,21 @@ against Canvas and do not capture screenshots.
 
 Vocareum invalidates a learner's session when independent GitHub jobs launch
 the same learner's items simultaneously. Use one runner per account, with a
-shared browser context and thirty concurrent lab/activity workers instead.
+shared browser context and five concurrent lab/activity workers by default.
 LTI launches are spaced three seconds apart, while sandbox readiness waits and
 submissions overlap. Accounts run independently in parallel. The runner skips
-Canvas-submitted items and the verifier checks all 59 labs and 11 activities.
+Canvas-scored items and the verifier checks all 59 labs and 11 activities.
 
 ```bash
 for account in acct4 acct5; do
   gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=30
+    -f account="$account" -f parallel=5
 done
 ```
+
+If a transient Vocareum login or Cloudflare challenge leaves an item without a
+Canvas score, the workflow automatically retries only unscored items on a new
+runner with one worker. A submitted-but-ungraded lab is not treated as done.
 
 The per-item matrix workflow remains available for diagnosis, but its default
 parallelism is one per account because independent jobs caused
@@ -77,9 +82,9 @@ duplicate live lab sessions. Dispatch a run from the Actions tab or with:
 gh workflow run aws-labs-kcs.yml --repo M4N0J-KUM4R/aws-lab-kc-ci
 ```
 
-To rerun just one account, pass `-f accounts=acct4`. Re-dispatching an active
-account replaces its older lane jobs; Canvas progress is re-read so completed
-KCs/labs are skipped.
+To rerun just one account, pass `-f accounts=acct4`. Canvas progress is re-read
+so scored KCs/labs are skipped. Avoid a second run for the same learner while
+the first is active.
 
 To add an account, append one entry to `accounts.json` with a unique ID, Canvas
 course ID, email, secret name, and expected totals, then create its GitHub Actions
@@ -94,7 +99,7 @@ export CCET_EMAIL='student@example.com' CCET_PASSWORD='...'
 export CCET_STATE=$PWD/state.json CCET_COURSE_ID=4721
 node scripts/login.mjs
 node scripts/run-kcs.mjs       # KC_LIMIT=0 -> every pending KC
-LAB_CONCURRENCY=30 LAB_KIND=both node scripts/run-labs.mjs
+LAB_CONCURRENCY=5 LAB_KIND=both node scripts/run-labs.mjs
 node scripts/verify.mjs        # exit code 1 when the targets are not met
 ```
 
@@ -111,10 +116,10 @@ Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE
   through ContentController, whereas labs use Vocareum. If platform-side
   concurrency limits cause failures, re-dispatch to target only unfinished KCs.
 - **Canvas is the only truth.** A lab counts as done when Canvas records a
-  submission; a KC counts when its Canvas score is 100.
+  positive score, not merely a submission; a KC counts when its score is 100.
 - **Readiness comes from Vocareum**, from `a=labready` answering
-  `Lab status: ready`. The AWS credentials appear before the sandbox is up, and
-  submitting too early is rejected with "The lab is still loading".
+  `Lab status: ready`. A sandbox session may still need to be started; the
+  runner checks the live Cloud Access state before retrying Submit.
 - **Vocareum sessions may collide.** A launch can invalidate another popup
   (`INVALID_SESSION`, with the popup landing on signup). The runner retries
   lost sessions; use a shared browser context rather than independent
