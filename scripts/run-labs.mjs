@@ -136,18 +136,23 @@ async function labState(popup, scope) {
     if (!r || r.labready === undefined) continue;
     const lr = r.labready || '';
     const ga = r.getaws || '';
-    if (/signup\.php|form=login|signin/i.test(ga + lr)) return { state: 'session-lost', raw: (ga || lr).slice(0, 120) };
+    // "AWS CLI:" in the Cloud Access box means the lab session is actually
+    // RUNNING. "Lab status: ready" only means the environment is ready, and a
+    // lab whose session was never started answers "The lab must be started to
+    // Submit." when it is submitted.
+    const live = /AWS CLI:/i.test(ga);
+    if (/signup\.php|form=login|signin/i.test(ga + lr)) return { state: 'session-lost', raw: (ga || lr).slice(0, 120), live };
     if (/Lab status:\s*ready/i.test(lr)) {
-      if (/AWS CLI:/i.test(ga)) return { state: 'ready', raw: lr.slice(0, 120) };
-      if (/ended/i.test(ga)) return { state: 'ended', raw: ga.slice(0, 120) };
-      return { state: 'ready', raw: lr.slice(0, 120) };
+      if (live) return { state: 'ready', raw: ga.slice(0, 120), live: true };
+      if (/ended/i.test(ga)) return { state: 'ended', raw: ga.slice(0, 120), live: false };
+      return { state: 'ready', raw: lr.slice(0, 120), live: false };
     }
-    if (/in creation|starting|provisioning|pending|shutting down/i.test(lr)) {
-      return { state: 'starting', raw: lr.slice(0, 120) };
+    if (/in creation|starting|provisioning|pending|shutting down|terminated/i.test(lr)) {
+      return { state: 'starting', raw: lr.slice(0, 120), live };
     }
-    if (/not started/i.test(lr + ga)) return { state: 'not-started', raw: (lr || ga).slice(0, 120) };
-    if (/ended/i.test(lr + ga)) return { state: 'ended', raw: (lr || ga).slice(0, 120) };
-    return { state: 'unknown', raw: (lr || ga).slice(0, 120) };
+    if (/not started/i.test(lr + ga)) return { state: 'not-started', raw: (lr || ga).slice(0, 120), live };
+    if (/ended/i.test(lr + ga)) return { state: 'ended', raw: (lr || ga).slice(0, 120), live };
+    return { state: 'unknown', raw: (lr || ga).slice(0, 120), live };
   }
   return { state: 'unknown', raw: '' };
 }
@@ -387,6 +392,13 @@ async function runOne(context, verifier, assignment) {
     if (isScored(before)) return { name, id, status: 'already-scored', score: before.score };
     if (isSubmitted(before) && !forceResubmit) return { name, id, status: 'already-submitted', submission: before };
     if (isSubmitted(before)) notes.push('force-resubmit');
+    // A lab that is already in "submitted" but never graded (no score) is NOT
+    // done: Vocareum only sends the grade when the lab is started and the
+    // submit is accepted. The pre-existing submission must therefore never be
+    // read as success, otherwise the runner stops before the lab is started
+    // and the grade never arrives. Success = a score, or a NEW attempt.
+    const beforeAt = before?.submitted_at || null;
+    const confirmed = (s) => isScored(s) || !!(s && s.submitted_at && s.submitted_at !== beforeAt);
 
     popup = await openPopup(canvas);
     popup.on('response', async (r) => {
@@ -435,8 +447,10 @@ async function runOne(context, verifier, assignment) {
     // --- start ---
     let st = await labState(popup, scope);
     if (!docLab && st.state !== 'ready') {
-      const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
-        || await clickOwn(popup, '#startawslab')
+      // The DOM button is the real user path; calling the JS handler alone can
+      // be a no-op while the workbench shell is still rendering.
+      const hit = await clickOwn(popup, '#startawslab')
+        || await invoke(popup, 'startawslab', '#startawslab', [1])
         || await clickOwn(popup, '#launchclabsbtn')
         || await clickByText(popup, /start\s*lab/i);
       notes.push(`start:${hit || 'none'}`);
@@ -471,8 +485,8 @@ async function runOne(context, verifier, assignment) {
         lastKick = Date.now();
         await dismissOverlays(popup);
         await dismissStateModal(popup);
-        const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
-          || await clickOwn(popup, '#startawslab')
+        const hit = await clickOwn(popup, '#startawslab')
+          || await invoke(popup, 'startawslab', '#startawslab', [1])
           || await clickByText(popup, /start\s*lab/i);
         if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
       }
@@ -503,11 +517,11 @@ async function runOne(context, verifier, assignment) {
       for (let w = 0; w < 25 && V.submitAt === 0; w++) {
         if (w % 5 === 0) {
           sub = await submission(verifier, id).catch(() => null);
-          if (isSubmitted(sub)) break;
+          if (confirmed(sub)) break;
         }
         await sleep(1000);
       }
-      if (isSubmitted(sub)) break;
+      if (confirmed(sub)) break;
       if (V.submitOk) break;
       if (/still loading|not started/i.test(V.submitMsg || '')) {
         notes.push(`retry:${V.submitMsg.slice(0, 40)}`);
@@ -515,19 +529,26 @@ async function runOne(context, verifier, assignment) {
         continue;
       }
       // The lab has a sandbox but was never started (or the sandbox ended).
-      // Start it, wait for it, and submit again.
+      // Start it, wait for the SESSION to be live, and submit again.
       if (/must be started/i.test(V.submitMsg || '')) {
         notes.push(`start-required:${V.submitMsg.slice(0, 30)}`);
         docLab = false;
-        const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
-          || await clickOwn(popup, '#startawslab')
+        const hit = await clickOwn(popup, '#startawslab')
+          || await invoke(popup, 'startawslab', '#startawslab', [1])
           || await clickByText(popup, /start\s*lab/i);
         notes.push(`restart:${hit || 'none'}`);
         if (hit) { await sleep(2500); await confirmDialog(popup, 8000); await dismissOverlays(popup); }
+        // "Lab status: ready" only means the environment is ready; the lab is
+        // submittable once the Cloud Access box shows the AWS CLI, i.e. the
+        // session is running. Wait for that, but do not wait forever.
         const dl = Date.now() + readyTimeout;
+        const startedAt = Date.now();
         while (Date.now() < dl) {
           st = await labState(popup, scope);
-          if (st.state === 'ready') break;
+          if (st.live) { notes.push('session-live'); break; }
+          // Some labs have no Cloud Access box at all; after a few minutes an
+          // environment that is merely "ready" is the best signal available.
+          if (st.state === 'ready' && Date.now() - startedAt > 180000) { notes.push('session-ready-only'); break; }
           await sleep(5000);
         }
         continue;
@@ -535,10 +556,10 @@ async function runOne(context, verifier, assignment) {
       // Unknown answer: let Canvas be the judge before retrying.
       for (let i = 0; i < 12; i++) {
         sub = await submission(verifier, id).catch(() => null);
-        if (isSubmitted(sub)) break;
+        if (confirmed(sub)) break;
         await sleep(5000);
       }
-      if (isSubmitted(sub)) break;
+      if (confirmed(sub)) break;
       notes.push(`retry:${(V.submitMsg || 'no answer').slice(0, 40)}`);
       await sleep(8000);
     }
@@ -547,7 +568,7 @@ async function runOne(context, verifier, assignment) {
     const confirmDeadline = Date.now() + canvasWaitMs;
     while (Date.now() < confirmDeadline) {
       sub = await submission(verifier, id).catch(() => null);
-      if (isSubmitted(sub)) break;
+      if (confirmed(sub)) break;
       await sleep(4000);
     }
     const vocabOk = V.submitOk === true;
@@ -570,7 +591,7 @@ async function runOne(context, verifier, assignment) {
 
     return {
       name, id,
-      status: isSubmitted(sub) ? 'submitted' : (vocabOk ? 'vocab-ok' : 'unverified'),
+      status: confirmed(sub) ? 'submitted' : (vocabOk ? 'vocab-ok' : 'unverified'),
       score: final ? final.score : null,
       notes,
       elapsed_s: Math.round((Date.now() - t0) / 1000),
