@@ -55,10 +55,47 @@ if (!statePath || !fs.existsSync(statePath) || !Number.isInteger(courseId) || co
 
 const log = (o) => console.log(JSON.stringify(o));
 
+/** A one-shot signal an event listener can fire to wake a waiting loop. */
+function signal() {
+  let fire;
+  const promise = new Promise((resolve) => { fire = resolve; });
+  return { promise, fire: () => fire() };
+}
+
+/** Bound any browser call so a wedged CDP command cannot stall a worker. */
+function withTimeout(promise, ms, fallback = null) {
+  let timer;
+  const guard = new Promise((resolve) => { timer = setTimeout(() => resolve(fallback), ms); });
+  return Promise.race([Promise.resolve(promise).catch(() => fallback), guard])
+    .finally(() => clearTimeout(timer));
+}
+
+const closePage = (page) => page && !page.isClosed()
+  ? withTimeout(page.close().catch(() => {}), 5000, null)
+  : Promise.resolve();
+
 // A stray rejection must never take a whole batch down.
 process.on('unhandledRejection', (e) => {
   console.log(JSON.stringify({ event: 'unhandled-rejection', error: String(e).slice(0, 200) }));
 });
+
+/** Canvas JSON read with a bounded request and a couple of retries. */
+async function canvasJson(context, url) {
+  let last;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const r = await context.request.get(url, { timeout: 30000 });
+      if (r.status() === 401) throw Error('SESSION_EXPIRED');
+      if (!r.ok()) throw Error(`Canvas HTTP ${r.status()}`);
+      return { json: await r.json(), link: r.headers()['link'] || '' };
+    } catch (e) {
+      if (String(e).includes('SESSION_EXPIRED')) throw e;
+      last = e;
+      if (attempt < 3) await sleep(1000 * attempt);
+    }
+  }
+  throw last;
+}
 
 async function allAssignments(context) {
   const origin = 'https://awsrestart.instructure.com';
@@ -68,11 +105,8 @@ async function allAssignments(context) {
     // Canvas JSON is read through the context's request client, not an
     // in-page fetch: Blood Browser's pre-alpha fetch can stall on large
     // Canvas payloads, while the CDP cookie jar is shared either way.
-    const r = await context.request.get(url, { timeout: 30000 });
-    if (r.status() === 401) throw Error('SESSION_EXPIRED');
-    if (!r.ok()) throw Error(`Canvas assignments HTTP ${r.status()}`);
-    all.push(...(await r.json()));
-    const link = r.headers()['link'] || '';
+    const { json, link } = await canvasJson(context, url);
+    all.push(...json);
     url = (link.match(/<([^>]+)>; rel="next"/) || [])[1];
   }
   return all.map((a) => ({
@@ -89,12 +123,9 @@ async function allAssignments(context) {
 
 async function submission(context, id) {
   const origin = 'https://awsrestart.instructure.com';
-  const r = await context.request.get(
-    `${origin}/api/v1/courses/${courseId}/assignments/${id}?include[]=submission`,
-    { timeout: 30000 });
-  if (r.status() === 401) throw Error('SESSION_EXPIRED');
-  if (!r.ok()) throw Error(`Canvas submission HTTP ${r.status()}`);
-  const s = (await r.json()).submission || {};
+  const { json } = await canvasJson(context,
+    `${origin}/api/v1/courses/${courseId}/assignments/${id}?include[]=submission`);
+  const s = json.submission || {};
   return { workflow_state: s.workflow_state, submitted_at: s.submitted_at, score: s.score };
 }
 
@@ -122,16 +153,20 @@ async function labState(popup, scope) {
   const stepid = scope.stepid;
   if (!stepid) return { state: 'unknown', raw: '' };
   for (const f of ownFrames(popup)) {
-    const r = await f.evaluate(async (sid) => {
+    // Both probes are independent (Promise.all) and each fetch is capped:
+    // an in-page fetch inside Blood Browser can otherwise stall forever and
+    // hang the ready loop past its deadline.
+    const r = await withTimeout(f.evaluate(async (sid) => {
       const get = async (a) => {
         try {
           const res = await fetch(`/util/vcput.php?a=${a}&stepid=${sid}&version=0&mode=s&type=1`,
-            { credentials: 'include' });
+            { credentials: 'include', signal: AbortSignal.timeout(8000) });
           return (await res.text()).replace(/\s+/g, ' ').slice(0, 320);
         } catch (e) { return 'ERR ' + String(e).slice(0, 100); }
       };
-      return { labready: await get('labready'), getaws: await get('getaws') };
-    }, stepid).catch(() => null);
+      const [labready, getaws] = await Promise.all([get('labready'), get('getaws')]);
+      return { labready, getaws };
+    }, stepid), 12000, null);
     if (!r || r.labready === undefined) continue;
     const lr = r.labready || '';
     const ga = r.getaws || '';
@@ -157,48 +192,48 @@ async function labState(popup, scope) {
   return { state: 'unknown', raw: '' };
 }
 
-let lastClickError = '';
-
-/** Click a control by id (optionally filtered by text) inside this lab. */
+/** Click a visible, enabled control by id inside this lab via its DOM handler. */
 async function clickOwn(popup, selector, textRe) {
+  const spec = {
+    selector,
+    source: textRe ? textRe.source : '',
+    flags: textRe ? textRe.flags : '',
+  };
   for (const f of ownFrames(popup)) {
-    try {
-      const loc = f.locator(selector);
-      const n = await loc.count();
-      for (let i = 0; i < n; i++) {
-        const el = loc.nth(i);
-        if (textRe) {
-          const t = await el.innerText().catch(() => '');
-          if (!textRe.test(t || '')) continue;
-        }
-        if (await el.isVisible().catch(() => false)) {
-          try {
-            // Do not wait for a navigation that the Vocareum workbench may
-            // never finish. The caller separately checks the submit response.
-            await el.click({ timeout: 5000, noWaitAfter: true });
-            return true;
-          } catch (e) {
-            lastClickError = String(e).split('\n')[0].slice(0, 160);
-            try { await el.click({ timeout: 3000, force: true }); return true; }
-            catch {
-              const clicked = await el.evaluate((node) => { node.click(); return true; }).catch(() => false);
-              if (clicked) return true;
-            }
-          }
-        }
+    // A DOM click skips Playwright's actionability wait: workbench buttons
+    // animate/are overlapped, and locator.click() burned its full timeout
+    // before the same click succeeded through the fallback.
+    const clicked = await withTimeout(f.evaluate(({ selector, source, flags }) => {
+      const re = source ? new RegExp(source, flags) : null;
+      for (const node of document.querySelectorAll(selector)) {
+        if (node.disabled || node.getAttribute('aria-disabled') === 'true') continue;
+        const rect = node.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) continue;
+        const style = getComputedStyle(node);
+        if (style.display === 'none' || style.visibility === 'hidden') continue;
+        if (re && !re.test((node.innerText || node.textContent || '').trim())) continue;
+        node.scrollIntoView({ block: 'center', inline: 'center' });
+        node.click();
+        return true;
       }
-    } catch { /* next frame */ }
+      return false;
+    }, spec), 8000, false);
+    if (clicked) return true;
   }
   return false;
 }
 
 /** Text-driven click. The label is the element's own text only. */
 async function clickByText(popup, re) {
+  const spec = { source: re.source, flags: re.flags };
   for (const f of ownFrames(popup)) {
-    const hit = await f.evaluate((rx) => {
-      const r = new RegExp(rx.source, rx.flags);
+    const hit = await withTimeout(f.evaluate(({ source, flags }) => {
+      const r = new RegExp(source, flags);
       const els = [...document.querySelectorAll('a, button, input[type=button], input[type=submit], div[id]')];
       const e = els.find((x) => {
+        if (x.disabled || x.getAttribute('aria-disabled') === 'true') return false;
+        const rect = x.getBoundingClientRect();
+        if (rect.width === 0 && rect.height === 0) return false;
         const t = ((x.textContent || '') + ' ' + (x.value || '')).replace(/\s+/g, ' ').trim();
         return t.length > 0 && t.length < 60 && r.test(t);
       });
@@ -206,7 +241,7 @@ async function clickByText(popup, re) {
       const tag = `${e.tagName}#${e.id || ''}`;
       e.click();
       return tag;
-    }, re).catch(() => null);
+    }, spec), 8000, null);
     if (hit) return hit;
   }
   return null;
@@ -215,15 +250,15 @@ async function clickByText(popup, re) {
 /** Call a page function if it exists, else click its element. */
 async function invoke(popup, fnName, selector, args = []) {
   for (const f of ownFrames(popup)) {
-    const r = await f.evaluate(({ fnName, args }) => {
+    const r = await withTimeout(f.evaluate(({ fnName, args, selector }) => {
       if (typeof window[fnName] === 'function') {
         try { window[fnName](...args); return `fn:${fnName}`; } catch (e) { return 'err:' + String(e).slice(0, 80); }
       }
       const el = document.querySelector(selector);
-      if (!el) return null;
+      if (!el || el.disabled || el.getAttribute('aria-disabled') === 'true') return null;
       el.click();
       return `el:${selector}`;
-    }, { fnName, args }).catch(() => null);
+    }, { fnName, args, selector }), 8000, null);
     if (r && !r.startsWith('err:')) return r;
   }
   return null;
@@ -239,25 +274,25 @@ async function confirmDialog(popup, waitMs = 30000, answered = () => false) {
   while (Date.now() < deadline) {
     if (answered()) return 'answered-without-dialog';
     for (const f of ownFrames(popup)) {
-      try {
-        const yes = f.locator(
-          '.bootbox a[data-handler="0"], .bootbox .modal-footer a[data-handler="0"], .bootbox a.vocbtn-action'
-        ).first();
-        if (await yes.count() && await yes.isVisible().catch(() => false)) {
-          await yes.click({ timeout: 20000 });
-          return 'bootbox-yes';
+      const hit = await withTimeout(f.evaluate(() => {
+        const nodes = [...document.querySelectorAll(
+          '.bootbox a[data-handler="0"], .bootbox .modal-footer a[data-handler="0"], .bootbox a.vocbtn-action, a[data-handler="0"], a.vocbtn-action'
+        )];
+        for (const node of nodes) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width === 0 && rect.height === 0) continue;
+          const t = (node.innerText || '').replace(/\s+/g, ' ').trim();
+          const isYes = node.matches('.bootbox a[data-handler="0"], .bootbox .modal-footer a[data-handler="0"]')
+            || /^(yes|ok|submit|confirm)$/i.test(t);
+          if (!isYes) continue;
+          node.click();
+          return node.closest('.bootbox') ? 'bootbox-yes' : `text:${t}`;
         }
-        const any = f.locator('a[data-handler="0"], a.vocbtn-action').first();
-        if (await any.count() && await any.isVisible().catch(() => false)) {
-          const t = await any.innerText().catch(() => '');
-          if (/^\s*(yes|ok|submit|confirm)\s*$/i.test(t || '')) {
-            await any.click({ timeout: 20000 });
-            return `text:${t.trim()}`;
-          }
-        }
-      } catch { /* next frame */ }
+        return null;
+      }), 5000, null);
+      if (hit) return hit;
     }
-    await sleep(1000);
+    await sleep(400);
   }
   return null;
 }
@@ -265,32 +300,32 @@ async function confirmDialog(popup, waitMs = 30000, answered = () => false) {
 /** Close the Start Lab progress modal and friends; they sit over the buttons. */
 async function dismissOverlays(popup) {
   for (const f of ownFrames(popup)) {
-    try {
-      const closed = await f.evaluate(() => {
-        const modals = [...document.querySelectorAll('.modal')].filter(
-          (m) => m.offsetParent !== null && !m.classList.contains('bootbox'));
-        let n = 0;
-        for (const m of modals) {
-          const c = m.querySelector('.close, .btn-close, [data-dismiss="modal"]');
-          if (c) { c.click(); n++; }
-        }
-        return n;
-      });
-      if (closed) return closed;
-    } catch { /* next frame */ }
+    const closed = await withTimeout(f.evaluate(() => {
+      const modals = [...document.querySelectorAll('.modal')].filter(
+        (m) => m.offsetParent !== null && !m.classList.contains('bootbox'));
+      let n = 0;
+      for (const m of modals) {
+        const c = m.querySelector('.close, .btn-close, [data-dismiss="modal"]');
+        if (c) { c.click(); n++; }
+      }
+      return n;
+    }), 5000, 0);
+    if (closed) return closed;
   }
   return 0;
 }
 
 async function dismissStateModal(popup) {
   for (const f of ownFrames(popup)) {
-    try {
-      const ok = f.locator('#clabsStateModal_ok').first();
-      if (await ok.count() && await ok.isVisible().catch(() => false)) {
-        await ok.click({ timeout: 10000 }).catch(() => {});
-        return true;
-      }
-    } catch { /* next frame */ }
+    const clicked = await withTimeout(f.evaluate(() => {
+      const ok = document.querySelector('#clabsStateModal_ok');
+      if (!ok) return false;
+      const rect = ok.getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return false;
+      ok.click();
+      return true;
+    }), 5000, false);
+    if (clicked) return true;
   }
   return false;
 }
@@ -336,7 +371,7 @@ async function openPopup(canvas) {
       lastUrl = popup.url();
       if (/terms_new/i.test(lastUrl)) {
         if (env.LAB_AGREE_TERMS !== '1') {
-          await popup.close().catch(() => {});
+          await closePage(popup);
           throw Error('Vocareum Terms of Use requires LAB_AGREE_TERMS=1');
         }
         // Vocareum's button is visible in the DOM but omitted from the
@@ -359,7 +394,7 @@ async function openPopup(canvas) {
       }
       await sleep(500);
     }
-    await popup.close().catch(() => {});
+    await closePage(popup);
     await sleep(3000 + attempt * 4000);
     } finally {
       releaseLaunch();
@@ -390,7 +425,7 @@ async function runOne(context, verifier, assignment) {
   let popup = null;
   const t0 = Date.now();
   const notes = [];
-  const V = { submitOk: null, submitMsg: '', submitAt: 0 };
+  const V = { submitOk: null, submitMsg: '', submitAt: 0, signal: null };
   try {
     canvas = await context.newPage();
     await canvas.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${id}`,
@@ -437,6 +472,7 @@ async function runOne(context, verifier, assignment) {
           V.submitMsg = b.slice(0, 160);
         }
         V.submitAt = Date.now();
+        V.signal?.fire();
         log({ event: 'vocareum', id, submit: V.submitOk, msg: V.submitMsg });
       }
     });
@@ -457,14 +493,14 @@ async function runOne(context, verifier, assignment) {
     const waitControls = async () => {
       const deadline = Date.now() + 25000;
       while (Date.now() < deadline) {
-        let start = false;
-        let submit = false;
-        for (const f of ownFrames(popup)) {
-          start ||= !!(await f.locator('#startawslab, #launchclabsbtn').count().catch(() => 0));
-          submit ||= !!(await f.locator('#btn-submitasn').count().catch(() => 0));
-        }
+        const found = await Promise.all(ownFrames(popup).map((f) => withTimeout(f.evaluate(() => ({
+          start: !!document.querySelector('#startawslab, #launchclabsbtn'),
+          submit: !!document.querySelector('#btn-submitasn'),
+        })), 5000, { start: false, submit: false })));
+        const start = found.some((x) => x?.start);
+        const submit = found.some((x) => x?.submit);
         if (start || submit) return { start, submit };
-        await sleep(2000);
+        await sleep(1000);
       }
       return { start: false, submit: false };
     };
@@ -472,14 +508,14 @@ async function runOne(context, verifier, assignment) {
     for (let retry = 0; retry < 2 && !controls.start && !controls.submit; retry++) {
       const frames = await Promise.all(ownFrames(popup).map(async f => ({
         url: f.url().split('?')[0],
-        controls: await f.evaluate(() => [...document.querySelectorAll('button, input[type="button"], input[type="submit"], a')]
+        controls: await withTimeout(f.evaluate(() => [...document.querySelectorAll('button, input[type="button"], input[type="submit"], a')]
           .filter(x => x.getClientRects().length)
           .map(x => ({ id: x.id || '', label: (x.innerText || x.value || '').trim().slice(0, 50) }))
           .filter(x => x.id || /start|submit|lab|assignment/i.test(x.label))
-          .slice(0, 15)).catch(() => []),
+          .slice(0, 15)), 5000, []),
       })));
       log({ event: 'workbench-controls-missing', tag, id, retry: retry + 1, frames });
-      await popup.close().catch(() => {});
+      await closePage(popup);
       popup = await openPopup(canvas);
       listenSubmit(popup);
       scope = scopeOf(popup.url());
@@ -515,7 +551,7 @@ async function runOne(context, verifier, assignment) {
       }
       if (st.state === 'ready') { ready = true; break; }
       if (st.state === 'session-lost') {
-        await popup.close().catch(() => {});
+        await closePage(popup);
         popup = await openPopup(canvas);
         listenSubmit(popup);
         scope = scopeOf(popup.url());
@@ -546,26 +582,35 @@ async function runOne(context, verifier, assignment) {
     for (let attempt = 1; attempt <= 8; attempt++) {
       await dismissStateModal(popup);
       await dismissOverlays(popup);
-      lastClickError = '';
       V.submitOk = null;
       V.submitMsg = '';
       V.submitAt = 0;
+      V.signal = signal();
       // Click the submit button itself first. Calling confirmSubmitAsnBtn()
       // directly did not trigger a submission on newer workbench shells.
       let clicked = await clickOwn(popup, '#btn-submitasn')
         || !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
         || !!(await clickByText(popup, /^submit(?: lab)?$/i));
-      if (!clicked) throw Error('submit control not found');
-      notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' fallback:' + lastClickError : ''}`);
+      if (!clicked) {
+        // The button can still be disabled while the workbench finishes
+        // initializing; wait for a real click instead of burning an attempt.
+        notes.push(`submit#${attempt}:disabled`);
+        await sleep(3000);
+        continue;
+      }
+      notes.push(`submit#${attempt}:${clicked}`);
       await confirmDialog(popup, 15000, () => V.submitAt > 0);
 
-      // Wait for the endpoint or Canvas, whichever acknowledges first.
-      for (let w = 0; w < 25 && V.submitAt === 0; w++) {
-        if (w % 5 === 0) {
-          sub = await submission(context, id).catch(() => null);
-          if (confirmed(sub)) break;
-        }
-        await sleep(1000);
+      // Wait for the endpoint response (event-driven via V.signal) or Canvas,
+      // whichever acknowledges first, while polling Canvas every 3s.
+      const waitUntil = Date.now() + 25000;
+      while (Date.now() < waitUntil && V.submitAt === 0) {
+        sub = await submission(context, id).catch(() => null);
+        if (confirmed(sub)) break;
+        await Promise.race([sleep(3000), V.signal.promise]);
+      }
+      if (!confirmed(sub) && V.submitAt > 0) {
+        sub = await submission(context, id).catch(() => null);
       }
       if (confirmed(sub)) break;
       if (V.submitOk) break;
@@ -585,7 +630,7 @@ async function runOne(context, verifier, assignment) {
             }
             if (isReadyToSubmit(st)) break;
             if (st.state === 'session-lost') {
-              await popup.close().catch(() => {});
+              await closePage(popup);
               popup = await openPopup(canvas);
               listenSubmit(popup);
               scope = scopeOf(popup.url());
@@ -673,8 +718,8 @@ async function runOne(context, verifier, assignment) {
       elapsed_s: Math.round((Date.now() - t0) / 1000),
     };
   } finally {
-    if (popup && !popup.isClosed()) await popup.close().catch(() => {});
-    if (canvas && !canvas.isClosed()) await canvas.close().catch(() => {});
+    await closePage(popup);
+    await closePage(canvas);
   }
 }
 
@@ -699,7 +744,7 @@ async function relogin(context) {
     log({ event: 'relogin-failed', tag, error: String(e).slice(0, 160) });
     return false;
   } finally {
-    await p.close().catch(() => {});
+    await closePage(p);
   }
 }
 

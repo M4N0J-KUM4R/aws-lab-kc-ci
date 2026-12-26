@@ -5,7 +5,7 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const env = process.env;
@@ -67,5 +67,5 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

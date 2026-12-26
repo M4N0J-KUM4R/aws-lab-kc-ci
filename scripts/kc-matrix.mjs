@@ -1,7 +1,7 @@
 // Discover only KCs that are not yet scored 100, then create one Actions job
 // per remaining KC. The Canvas assignment IDs differ between course cohorts.
 import fs from 'node:fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const statePath = process.env.CCET_STATE;
 const courseId = Number(process.env.CCET_COURSE_ID);
@@ -33,5 +33,5 @@ try {
   console.log(`kc_pending=${pending.length}`);
   console.log(`kc_matrix=${JSON.stringify({ include: pending.length ? pending : [{ assignment_id: 0 }] })}`);
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

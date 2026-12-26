@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const state = process.env.CCET_STATE;
 const course = Number(process.env.CCET_COURSE_ID);
@@ -21,5 +21,5 @@ try {
   console.log(JSON.stringify({ event: 'prerequisite-check', course, locked }));
   if (locked) throw Error(`PREREQUISITES_LOCKED: ${locked.name} is ${locked.state}`);
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

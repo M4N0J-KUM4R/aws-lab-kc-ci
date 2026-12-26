@@ -1,7 +1,7 @@
 // Discover unfinished Vocareum labs and activities for one Canvas cohort.
 // Each assignment becomes one independent GitHub Actions matrix job.
 import fs from 'node:fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const statePath = process.env.CCET_STATE;
 const courseId = Number(process.env.CCET_COURSE_ID);
@@ -42,5 +42,5 @@ try {
     ? pending.map(a => ({ assignment_id: a.id, kind: /-Activity\b/.test(a.name) ? 'activity' : 'lab' }))
     : [{ assignment_id: 0, kind: 'none' }] })}`);
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

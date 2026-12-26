@@ -4,7 +4,7 @@
 // LABS_EXPECT / KCS_EXPECT are the targets; LABS_STRICT=1 also requires every
 // lab to carry a score (a lab can be submitted and still be ungraded).
 import fs from 'fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const env = process.env;
 const statePath = env.CCET_STATE;
@@ -86,5 +86,5 @@ try {
   if (env.VERIFY_REPORT) fs.writeFileSync(env.VERIFY_REPORT, JSON.stringify(report, null, 1));
   process.exitCode = report.ok ? 0 : 1;
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

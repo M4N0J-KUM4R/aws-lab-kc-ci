@@ -1,6 +1,6 @@
 // Select the learner's active AWS re/Start Canvas course after login.
 import fs from 'node:fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const statePath = process.env.CCET_STATE;
 if (!statePath || !fs.existsSync(statePath)) throw Error('Set CCET_STATE to a logged-in Canvas state file');
@@ -24,5 +24,5 @@ try {
   console.log(`course_id=${matches[0].id}`);
   console.error(JSON.stringify({ event: 'course', id: matches[0].id, name: matches[0].name }));
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

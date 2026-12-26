@@ -27,11 +27,9 @@ try {
       await page.getByRole('button', { name: 'Log In' }).click({ noWaitAfter: true });
       await page.waitForURL((u) => !u.pathname.includes('/login/'),
         { waitUntil: 'domcontentloaded', timeout: 45000 });
-      const ok = await page.evaluate(async () => {
-        const response = await fetch('/api/v1/users/self/profile', { credentials: 'include' });
-        return response.ok;
-      });
-      if (!ok) throw Error('Canvas profile did not authenticate');
+      const profile = await ctx.request.get(
+        'https://awsrestart.instructure.com/api/v1/users/self/profile', { timeout: 30000 });
+      if (!profile.ok()) throw Error('Canvas profile did not authenticate');
       fs.writeFileSync(statePath, JSON.stringify(await ctx.storageState()), { mode: 0o600 });
       console.log(JSON.stringify({ event: 'logged-in', attempt, title: await page.title(), state: statePath }));
       loggedIn = true;
