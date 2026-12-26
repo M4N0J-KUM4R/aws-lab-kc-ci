@@ -2,7 +2,7 @@
 // have been authorized by the operator. Never invent an answer when a
 // required question has no matching privacy/default choice.
 import fs from 'node:fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const { CCET_STATE: state, CCET_COURSE_ID: courseId } = process.env;
 if (!state || !fs.existsSync(state) || !Number(courseId)) throw Error('Missing Canvas state or course');
@@ -98,5 +98,5 @@ try {
     if (data.module.state !== 'completed') throw Error(`Launch module incomplete: ${remaining.join(', ')}`);
   }
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }

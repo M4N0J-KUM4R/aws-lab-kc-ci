@@ -47,3 +47,18 @@ export async function launch() {
     ],
   });
 }
+
+/** Bound Chrome shutdown so a stuck SSO frame cannot hold a CI job open. */
+export async function closeBrowser(browser, timeoutMs = 8000) {
+  let timer;
+  const timedOut = Symbol('browser-close-timeout');
+  try {
+    const result = await Promise.race([
+      browser.close().then(() => null, () => null),
+      new Promise(resolve => { timer = setTimeout(() => resolve(timedOut), timeoutMs); }),
+    ]);
+    if (result === timedOut) browser.process()?.kill('SIGKILL');
+  } finally {
+    clearTimeout(timer);
+  }
+}

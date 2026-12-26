@@ -4,7 +4,7 @@
 // Canvas student sessions expire after a while; the lab runner re-logs in on
 // its own (CCET_EMAIL / CCET_PASSWORD), so this script only has to run once.
 import fs from 'fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 
 const { CCET_EMAIL: email, CCET_PASSWORD: password, CCET_STATE: statePath } = process.env;
 if (!email || !password || !statePath) {
@@ -47,5 +47,5 @@ try {
   }
   if (!loggedIn) throw Error('Canvas login did not complete');
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }
