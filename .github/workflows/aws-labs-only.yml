@@ -59,7 +59,7 @@ jobs:
       LAB_CONCURRENCY: ${{ inputs.parallel }}
       LAB_KIND: both
       LAB_LIMIT: '0'
-      LAB_LAUNCH_SPACING_MS: '2000'
+      LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
       LAB_READY_TIMEOUT: '900000'
@@ -118,7 +118,7 @@ jobs:
       LAB_CONCURRENCY: '1'
       LAB_KIND: both
       LAB_LIMIT: '0'
-      LAB_LAUNCH_SPACING_MS: '2000'
+      LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
       LAB_READY_TIMEOUT: '900000'

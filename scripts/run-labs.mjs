@@ -765,28 +765,25 @@ try {
   let index = 0;
   const results = [];
   async function worker(w) {
-    // Vocareum rotates its session on LTI launch. A single shared browser
-    // context makes concurrent popups invalidate each other's cookies, so
-    // each worker owns an isolated Vocareum session. Canvas storage state is
-    // copied once at creation; re-login, if needed, is local to this worker.
-    const workContext = await browser.newContext({ storageState: statePath });
-    try {
-      await sleep(w * 250);
-      while (true) {
-        const i = index++;
-        if (i >= pending.length) break;
-        let r;
-        try {
-          r = await runOne(workContext, verifier, pending[i]);
-        } catch (e) {
-          // One bad lab must not stop the batch.
-          r = { name: pending[i].name, id: pending[i].id, status: 'error', error: String(e).slice(0, 300) };
-        }
-        results.push(r);
-        log(r);
+    // All workers share ONE browser context, so they share the account's
+    // single Vocareum session. Vocareum invalidates older sessions when the
+    // same user logs in again: isolated per-worker contexts made every new
+    // LTI launch kill the sessions already running. A shared cookie jar lets
+    // every popup keep using the newest session, matching the 20-worker runs
+    // that submitted 68/69 labs.
+    await sleep(w * 250);
+    while (true) {
+      const i = index++;
+      if (i >= pending.length) break;
+      let r;
+      try {
+        r = await runOne(context, verifier, pending[i]);
+      } catch (e) {
+        // One bad lab must not stop the batch.
+        r = { name: pending[i].name, id: pending[i].id, status: 'error', error: String(e).slice(0, 300) };
       }
-    } finally {
-      await workContext.close().catch(() => {});
+      results.push(r);
+      log(r);
     }
   }
   await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, (_, w) => worker(w)));
