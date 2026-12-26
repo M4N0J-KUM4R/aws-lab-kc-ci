@@ -8,9 +8,9 @@ on:
         required: true
         type: string
       parallel:
-        # More workers overlap sandbox readiness; each worker has an isolated
-        # Vocareum session and LTI logins are serialized.
-        description: Concurrent lab/activity workers inside one shared Vocareum session
+        # Workers overlap sandbox readiness and share the account's Vocareum
+        # cookies; the short LTI exchange is serialized to avoid session loss.
+        description: Concurrent lab/activity workers in one Vocareum session
         required: false
         default: '32'
         type: string

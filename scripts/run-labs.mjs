@@ -550,6 +550,10 @@ async function runOne(context, verifier, assignment) {
         lastState = st.state;
       }
       if (st.state === 'ready') { ready = true; break; }
+      // CREATE_FAILED is a terminal provisioning failure, not a slow start.
+      // Retrying Start in the same broken sandbox held the test account for
+      // the full 15-minute deadline. Let the independent repair run retry it.
+      if (st.state === 'failed') throw Error(`sandbox provisioning failed: ${st.raw.slice(0, 120)}`);
       if (st.state === 'session-lost') {
         await closePage(popup);
         popup = await openPopup(canvas);
@@ -562,7 +566,7 @@ async function runOne(context, verifier, assignment) {
       }
       // The start click can be swallowed by the Start Lab progress modal, and a
       // session that ended has to be started again.
-      if ((st.state === 'not-started' || st.state === 'ended' || st.state === 'failed')
+      if ((st.state === 'not-started' || st.state === 'ended')
         && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
         lastKick = Date.now();
         await dismissOverlays(popup);
@@ -681,7 +685,10 @@ async function runOne(context, verifier, assignment) {
     }
 
     // --- confirm in Canvas (short: Vocareum already answered success) ---
-    const confirmDeadline = Date.now() + canvasWaitMs;
+    // Vocareum's success response proves the submit action landed there.
+    // Canvas passback can be reconciled in bulk after workers finish, so do
+    // not occupy a worker for a full minute just for delayed grade sync.
+    const confirmDeadline = Date.now() + (vocabOk ? Math.min(canvasWaitMs, 12000) : canvasWaitMs);
     while (Date.now() < confirmDeadline) {
       sub = await submission(context, id).catch(() => null);
       if (confirmed(sub)) break;
@@ -696,7 +703,7 @@ async function runOne(context, verifier, assignment) {
         || await clickOwn(popup, '#endclabsbtn')
         || await clickByText(popup, /end\s*lab/i);
       await sleep(2500);
-      await confirmDialog(popup);
+      await confirmDialog(popup, 8000);
       await sleep(1500);
       await clickByText(popup, /^\s*yes\s*$/i);
     }
