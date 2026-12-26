@@ -3,6 +3,7 @@
 // The answering logic (and the answer key) lives in kc-batch.template.js,
 // which exports one async function: (page) => [{name, questions, score, canvasScore} | {name, error}].
 import fs from 'fs';
+import { retryFailedLaunch } from './kc-retry.mjs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { launch, closeBrowser } from './browser.mjs';
@@ -39,7 +40,12 @@ try {
     all.push(...res);
     const done = res.filter((r) => !r.error && r.canvasScore === 100).length;
     console.log(JSON.stringify({ event: 'pass-summary', pass, attempted: res.length, at100: done, errors: res.filter((r) => r.error).length }));
-    if (!res.length || res.every((r) => r.error)) break;
+    if (!res.length) break;
+    if (res.every((r) => r.error)) {
+      if (!retryFailedLaunch(res, pass, passes)) break;
+      await new Promise(resolve => setTimeout(resolve, 2000 + Math.random() * 3000));
+      continue;
+    }
     if (done === res.length && res.length < limit) break;
   }
 

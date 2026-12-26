@@ -24,7 +24,7 @@
 //   CCET_TAG=a1 node run-vocab-conc.mjs
 import fs from 'fs';
 import { launch, closeBrowser } from './browser.mjs';
-import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched, provisioningTracker } from './lab-status.mjs';
+import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched, provisioningTracker, classifyLabResponse, checkProvisioning } from './lab-status.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const env = process.env;
@@ -168,26 +168,7 @@ async function labState(popup, scope) {
       return { labready, getaws };
     }, stepid), 12000, null);
     if (!r || r.labready === undefined) continue;
-    const lr = r.labready || '';
-    const ga = r.getaws || '';
-    // "AWS CLI:" in the Cloud Access box means the lab session is actually
-    // RUNNING. "Lab status: ready" only means the environment is ready, and a
-    // lab whose session was never started answers "The lab must be started to
-    // Submit." when it is submitted.
-    const live = /AWS CLI:/i.test(ga);
-    if (/signup\.php|form=login|signin/i.test(ga + lr)) return { state: 'session-lost', raw: (ga || lr).slice(0, 120), live };
-    if (/Lab status:\s*ready/i.test(lr)) {
-      if (live) return { state: 'ready', raw: ga.slice(0, 120), live: true };
-      if (/ended/i.test(ga)) return { state: 'ended', raw: ga.slice(0, 120), live: false };
-      return { state: 'ready', raw: lr.slice(0, 120), live: false };
-    }
-    if (/in creation|starting|provisioning|pending|shutting down|terminated/i.test(lr)) {
-      return { state: 'starting', raw: lr.slice(0, 120), live };
-    }
-    if (/create_failed|lab is in [a-z_]*fail|lab status:\s*fail/i.test(lr + ga)) return { state: 'failed', raw: (lr || ga).slice(0, 120), live };
-    if (/not started/i.test(lr + ga)) return { state: 'not-started', raw: (lr || ga).slice(0, 120), live };
-    if (/ended/i.test(lr + ga)) return { state: 'ended', raw: (lr || ga).slice(0, 120), live };
-    return { state: 'unknown', raw: (lr || ga).slice(0, 120), live };
+    return classifyLabResponse(r.labready, r.getaws);
   }
   return { state: 'unknown', raw: '' };
 }
@@ -550,9 +531,8 @@ async function runOne(context, verifier, assignment) {
         log({ event: 'status', tag, name, state: st.state, raw: st.raw });
         lastState = st.state;
       }
-      if (st.state === 'ready') { ready = true; break; }
-      if (provisioning.observe(st)) throw Error(
-        `sandbox provisioning failed after ${provisioning.failedCycles} cycle(s): ${st.raw.slice(0, 120)}`);
+      if (isReadyToSubmit(st)) { ready = true; break; }
+      checkProvisioning(provisioning, st);
       if (st.state === 'session-lost') {
         await closePage(popup);
         popup = await openPopup(canvas);
@@ -624,6 +604,7 @@ async function runOne(context, verifier, assignment) {
           // Never burn the remaining submit attempts while Vocareum still
           // explicitly reports Loading.
           const dl = Date.now() + readyTimeout;
+          const waitTracker = provisioningTracker();
           let last = '';
           while (Date.now() < dl) {
             st = await labState(popup, scope);
@@ -631,6 +612,7 @@ async function runOne(context, verifier, assignment) {
               log({ event: 'submit-wait', tag, name, state: st.state });
               last = st.state;
             }
+            checkProvisioning(waitTracker, st);
             if (isReadyToSubmit(st)) break;
             if (st.state === 'session-lost') {
               await closePage(popup);
@@ -660,16 +642,14 @@ async function runOne(context, verifier, assignment) {
         // submittable once the Cloud Access box shows the AWS CLI, i.e. the
         // session is running. Wait for that, but do not wait forever.
         const dl = Date.now() + readyTimeout;
-        const startedAt = Date.now();
+        const restartTracker = provisioningTracker();
         while (Date.now() < dl) {
           st = await labState(popup, scope);
+          checkProvisioning(restartTracker, st);
           if (isReadyToSubmit(st)) { notes.push('session-ready-live'); break; }
-          // Some labs have no Cloud Access box at all; after a few minutes an
-          // environment that is merely "ready" is the best signal available.
-          if (st.state === 'ready' && Date.now() - startedAt > 180000) { notes.push('session-ready-only'); break; }
           await sleep(5000);
         }
-        if (st.state !== 'ready') throw Error('lab stayed loading after start');
+        if (!isReadyToSubmit(st)) throw Error('lab stayed loading after start');
         continue;
       }
       // Unknown answer: let Canvas be the judge before retrying.

@@ -1,0 +1,49 @@
+name: AWS re/Start - read-only account verification
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Account ID from accounts.json
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund && npm test
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - run: bash scripts/install-blood-browser.sh
+      - name: Log in
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          CCET_STATE: ${{ runner.temp }}/state.json
+        run: node scripts/login.mjs
+      - name: Report Canvas grades without launching or submitting assignments
+        env:
+          CCET_STATE: ${{ runner.temp }}/state.json
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          LABS_EXPECT: ${{ steps.account.outputs.labs_expect }}
+          ACTS_EXPECT: ${{ steps.account.outputs.activities_expect }}
+          KCS_EXPECT: ${{ steps.account.outputs.kcs_expect }}
+          LABS_STRICT: '1'
+          VERIFY_KIND: all
+          VERIFY_REPORT: ${{ runner.temp }}/verification.json
+        run: node scripts/verify.mjs
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: read-only-verification-${{ github.run_id }}
+          path: ${{ runner.temp }}/verification.json
+          if-no-files-found: warn

@@ -52,7 +52,15 @@ async (page) => {
      }
      if(!popup)throw Error('LTI popup did not open');
      let frame;
-     for(let i=0;i<80;i++){frame=popup.frame({name:'ScormContent'});if(frame)break;await popup.waitForTimeout(500)}
+     for(let i=0;i<80;i++){
+       if(popup.isClosed()) throw Error('SCORM popup closed before content loaded');
+       const u = new URL(popup.url());
+       if(/\/(?:login|signin)(?:\/|$)/i.test(u.pathname) || u.searchParams.get('form')==='login')
+         throw Error('SCORM sign-in required');
+       frame=popup.frames().find(f=>/^ScormContent$/i.test(f.name()));
+       if(frame)break;
+       await popup.waitForTimeout(500);
+     }
      if(!frame)throw Error('SCORM content did not load');
      // wait for the first slide to have real content
      for(let i=0;i<40;i++){const t=await titleOf(frame);if(t.length>3)break;await popup.waitForTimeout(500)}

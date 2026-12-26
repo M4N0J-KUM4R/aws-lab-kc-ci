@@ -4,7 +4,7 @@
 // LABS_EXPECT / KCS_EXPECT are the targets; LABS_STRICT=1 also requires every
 // lab to carry a score (a lab can be submitted and still be ungraded).
 import fs from 'fs';
-import { launch, closeBrowser } from './browser.mjs';
+import { request } from 'playwright-core';
 
 const env = process.env;
 const statePath = env.CCET_STATE;
@@ -14,25 +14,21 @@ const actsExpect = Number(env.ACTS_EXPECT || 11);
 const kcsExpect = Number(env.KCS_EXPECT || 91);
 const strict = env.LABS_STRICT === '1';
 const verifyKind = env.VERIFY_KIND || 'both';
-if (!['both', 'kcs', 'labs', 'lab-activities', 'activities'].includes(verifyKind)) throw Error('Invalid VERIFY_KIND');
+if (!['all', 'both', 'kcs', 'labs', 'lab-activities', 'activities'].includes(verifyKind)) throw Error('Invalid VERIFY_KIND');
 
 if (!statePath || !fs.existsSync(statePath) || !courseId) {
   console.error('Set CCET_STATE and CCET_COURSE_ID.');
   process.exit(2);
 }
 
-const browser = await launch();
+// Read only: reuse login's saved cookies without launching a second browser.
+const api = await request.newContext({ storageState: statePath });
 try {
-  const ctx = await browser.newContext({ storageState: statePath });
-  const page = await ctx.newPage();
-  await page.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
-    { waitUntil: 'domcontentloaded', timeout: 60000 });
-
   const origin = 'https://awsrestart.instructure.com';
   const all = [];
   let next = `${origin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`;
   while (next) {
-    const r = await ctx.request.get(next, { timeout: 30000 });
+    const r = await api.get(next, { timeout: 30000, maxRedirects: 0 });
     if (!r.ok()) throw Error('Canvas ' + r.status());
     all.push(...(await r.json()));
     next = ((r.headers()['link'] || '').match(/<([^>]+)>; rel="next"/) || [])[1];
@@ -75,10 +71,11 @@ try {
 
   const labsDone = labsState.scored + labsState.submitted;
   const problems = [];
-  if (['both', 'labs', 'lab-activities'].includes(verifyKind) && labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
-  if (['both', 'labs', 'lab-activities'].includes(verifyKind) && strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
-  if (['lab-activities', 'activities'].includes(verifyKind) && actsState.scored + actsState.submitted !== actsExpect) problems.push(`activities ${actsState.scored + actsState.submitted}/${actsExpect}`);
-  if (['both', 'kcs'].includes(verifyKind) && kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
+  if (['all', 'both', 'labs', 'lab-activities'].includes(verifyKind) && labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
+  if (['all', 'both', 'labs', 'lab-activities'].includes(verifyKind) && strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
+  if (['all', 'lab-activities', 'activities'].includes(verifyKind) && actsState.scored + actsState.submitted !== actsExpect) problems.push(`activities ${actsState.scored + actsState.submitted}/${actsExpect}`);
+  if (['all', 'lab-activities', 'activities'].includes(verifyKind) && strict && actsState.scored !== actsExpect) problems.push(`activities scored ${actsState.scored}/${actsExpect}`);
+  if (['all', 'both', 'kcs'].includes(verifyKind) && kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
 
   report.ok = problems.length === 0;
   report.problems = problems;
@@ -86,5 +83,5 @@ try {
   if (env.VERIFY_REPORT) fs.writeFileSync(env.VERIFY_REPORT, JSON.stringify(report, null, 1));
   process.exitCode = report.ok ? 0 : 1;
 } finally {
-  await closeBrowser(browser);
+  await api.dispose();
 }

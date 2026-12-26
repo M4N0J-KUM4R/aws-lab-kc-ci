@@ -147,7 +147,9 @@ jobs:
       - name: Log into Canvas
         run: node scripts/login.mjs
       - name: Verify labs and activities against Canvas
-        run: node scripts/verify.mjs | tee verify.log
+        run: |
+          set -o pipefail
+          node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()
         uses: actions/upload-artifact@v7
