@@ -149,6 +149,7 @@ async function labState(popup, scope) {
     if (/in creation|starting|provisioning|pending|shutting down|terminated/i.test(lr)) {
       return { state: 'starting', raw: lr.slice(0, 120), live };
     }
+    if (/create_failed|lab is in [a-z_]*fail|lab status:\s*fail/i.test(lr + ga)) return { state: 'failed', raw: (lr || ga).slice(0, 120), live };
     if (/not started/i.test(lr + ga)) return { state: 'not-started', raw: (lr || ga).slice(0, 120), live };
     if (/ended/i.test(lr + ga)) return { state: 'ended', raw: (lr || ga).slice(0, 120), live };
     return { state: 'unknown', raw: (lr || ga).slice(0, 120), live };
@@ -525,7 +526,7 @@ async function runOne(context, verifier, assignment) {
       }
       // The start click can be swallowed by the Start Lab progress modal, and a
       // session that ended has to be started again.
-      if ((st.state === 'not-started' || st.state === 'ended')
+      if ((st.state === 'not-started' || st.state === 'ended' || st.state === 'failed')
         && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
         lastKick = Date.now();
         await dismissOverlays(popup);
