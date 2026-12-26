@@ -58,7 +58,8 @@ done
 
 Set `parallel` lower if Vocareum returns session errors, or higher if the
 cohort's Vocareum session supports it. Do not overlap this workflow with the
-labs-only or combined workflow for the same account.
+labs-only or combined workflow for the same account. To queue behind an
+existing same-account run instead, pass `-f after_run=RUN_ID`.
 
 ### Combined workflow
 

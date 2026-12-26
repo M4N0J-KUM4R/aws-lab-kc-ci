@@ -12,14 +12,19 @@ on:
         required: false
         default: '5'
         type: string
+      after_run:
+        description: Optional existing same-account lab run ID to finish before discovery
+        required: false
+        type: string
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   plan:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 340
     outputs:
       email: ${{ steps.account.outputs.email }}
       course_id: ${{ steps.account.outputs.course_id }}
@@ -34,6 +39,20 @@ jobs:
         env:
           ACCOUNT_ID: ${{ inputs.account }}
         run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - name: Wait for the existing same-account lab lane
+        if: ${{ inputs.after_run != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AFTER_RUN: ${{ inputs.after_run }}
+        run: |
+          [[ "$AFTER_RUN" =~ ^[0-9]+$ ]] || { echo '::error::after_run must be a run ID'; exit 2; }
+          for i in {1..330}; do
+            status=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$AFTER_RUN" --jq .status)
+            if [ "$status" = completed ]; then exit 0; fi
+            sleep 60
+          done
+          echo '::error::Timed out waiting for prior lab lane'
+          exit 1
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
