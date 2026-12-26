@@ -1,0 +1,40 @@
+name: Manoj pending-only inventory
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  inventory:
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        row: [15,16,17,47,48,49,51,56,60,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CCET_STATE: ${{ runner.temp }}/session.json
+      REPORT: ${{ runner.temp }}/pending.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+      - run: npm ci --no-audit --no-fund
+      - name: Sign in
+        env:
+          STATUS_BROWSER: chrome
+          LOGIN_ATTEMPTS: '1'
+          CCET_EMAIL: ${{ secrets[format('MANOJ_{0}_LOGIN',matrix.row)] }}
+          CCET_PASSWORD: ${{ secrets[format('MANOJ_{0}_PASSWORD',matrix.row)] }}
+        run: node scripts/login.mjs >/dev/null 2>&1
+      - name: Read pending assignments and seal report
+        run: |
+          node scripts/audit-pending.mjs
+          openssl cms -encrypt -binary -aes256 -in "$REPORT" -outform DER -out "$RUNNER_TEMP/report.cms" scripts/trainer-report.pem
+      - uses: actions/upload-artifact@v7
+        with:
+          name: inventory-${{ matrix.row }}
+          path: ${{ runner.temp }}/report.cms
+          retention-days: 3
+      - if: always()
+        run: rm -f "$CCET_STATE" "$REPORT"
