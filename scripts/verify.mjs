@@ -28,24 +28,24 @@ try {
   await page.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
     { waitUntil: 'domcontentloaded', timeout: 60000 });
 
-  const all = await page.evaluate(async (cid) => {
-    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`, out = [];
-    while (url) {
-      const r = await fetch(url, { credentials: 'include' });
-      if (!r.ok) throw Error('Canvas ' + r.status);
-      out.push(...(await r.json()));
-      url = (r.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
-    }
-    return out.map((a) => ({
-      id: a.id, name: a.name, tool: (a.external_tool_tag_attributes || {}).url || '',
-      score: a.submission?.score, ws: a.submission?.workflow_state, at: a.submission?.submitted_at,
-    }));
-  }, courseId);
+  const origin = 'https://awsrestart.instructure.com';
+  const all = [];
+  let next = `${origin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`;
+  while (next) {
+    const r = await ctx.request.get(next, { timeout: 30000 });
+    if (!r.ok()) throw Error('Canvas ' + r.status());
+    all.push(...(await r.json()));
+    next = ((r.headers()['link'] || '').match(/<([^>]+)>; rel="next"/) || [])[1];
+  }
+  const shaped = all.map((a) => ({
+    id: a.id, name: a.name, tool: (a.external_tool_tag_attributes || {}).url || '',
+    score: a.submission?.score, ws: a.submission?.workflow_state, at: a.submission?.submitted_at,
+  }));
 
-  const voc = all.filter((a) => /vocareum/.test(a.tool));
+  const voc = shaped.filter((a) => /vocareum/.test(a.tool));
   const labs = voc.filter((a) => /-Lab\b/.test(a.name));
   const acts = voc.filter((a) => /-Activity\b/.test(a.name));
-  const kcs = all.filter((a) => /^KC\b/.test(a.name));
+  const kcs = shaped.filter((a) => /^KC\b/.test(a.name));
   const scored = (a) => a.score !== null && a.score !== undefined && Number(a.score) > 0;
   const submitted = (a) => !!a.at || ['submitted', 'graded', 'pending_review'].includes(a.ws || '');
 

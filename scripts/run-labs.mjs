@@ -60,47 +60,42 @@ process.on('unhandledRejection', (e) => {
   console.log(JSON.stringify({ event: 'unhandled-rejection', error: String(e).slice(0, 200) }));
 });
 
-async function allAssignments(page) {
-  const read = page.evaluate(async (cid) => {
-    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`;
-    const all = [];
-    while (url) {
-      const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(25000) });
-      // 401 means the Canvas session expired; the caller re-logs in.
-      if (r.status === 401) throw Error('SESSION_EXPIRED');
-      if (!r.ok) throw Error(`Canvas assignments HTTP ${r.status}`);
-      all.push(...(await r.json()));
-      url = (r.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
-    }
-    return all.map((a) => ({
-      id: a.id,
-      name: a.name,
-      tool: (a.external_tool_tag_attributes || {}).url || '',
-      submission: a.submission && {
-        workflow_state: a.submission.workflow_state,
-        score: a.submission.score,
-        submitted_at: a.submission.submitted_at,
-      },
-    }));
-  }, courseId);
-  let timer;
-  try {
-    return await Promise.race([
-      read,
-      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Canvas assignment list timed out')), 45000); }),
-    ]);
-  } finally { clearTimeout(timer); }
+async function allAssignments(context) {
+  const origin = 'https://awsrestart.instructure.com';
+  let url = `${origin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`;
+  const all = [];
+  while (url) {
+    // Canvas JSON is read through the context's request client, not an
+    // in-page fetch: Blood Browser's pre-alpha fetch can stall on large
+    // Canvas payloads, while the CDP cookie jar is shared either way.
+    const r = await context.request.get(url, { timeout: 30000 });
+    if (r.status() === 401) throw Error('SESSION_EXPIRED');
+    if (!r.ok()) throw Error(`Canvas assignments HTTP ${r.status()}`);
+    all.push(...(await r.json()));
+    const link = r.headers()['link'] || '';
+    url = (link.match(/<([^>]+)>; rel="next"/) || [])[1];
+  }
+  return all.map((a) => ({
+    id: a.id,
+    name: a.name,
+    tool: (a.external_tool_tag_attributes || {}).url || '',
+    submission: a.submission && {
+      workflow_state: a.submission.workflow_state,
+      score: a.submission.score,
+      submitted_at: a.submission.submitted_at,
+    },
+  }));
 }
 
-async function submission(page, id) {
-  return await page.evaluate(async ({ courseId, id }) => {
-    const r = await fetch(`/api/v1/courses/${courseId}/assignments/${id}?include[]=submission`,
-      { credentials: 'include' });
-    if (r.status === 401) throw Error('SESSION_EXPIRED');
-    if (!r.ok) throw Error(`Canvas submission HTTP ${r.status}`);
-    const s = (await r.json()).submission || {};
-    return { workflow_state: s.workflow_state, submitted_at: s.submitted_at, score: s.score };
-  }, { courseId, id });
+async function submission(context, id) {
+  const origin = 'https://awsrestart.instructure.com';
+  const r = await context.request.get(
+    `${origin}/api/v1/courses/${courseId}/assignments/${id}?include[]=submission`,
+    { timeout: 30000 });
+  if (r.status() === 401) throw Error('SESSION_EXPIRED');
+  if (!r.ok()) throw Error(`Canvas submission HTTP ${r.status()}`);
+  const s = (await r.json()).submission || {};
+  return { workflow_state: s.workflow_state, submitted_at: s.submitted_at, score: s.score };
 }
 
 const scopeOf = (url) => ({
@@ -406,12 +401,12 @@ async function runOne(context, verifier, assignment) {
       throw Error('PREREQUISITES_LOCKED: complete the AWS re/Start Launch module first');
     }
 
-    const before = await submission(canvas, id).catch(async (e) => {
+    const before = await submission(context, id).catch(async (e) => {
       if (String(e).includes('SESSION_EXPIRED')) {
         await relogin(context);
         await canvas.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${id}`,
           { waitUntil: 'domcontentloaded', timeout: 60000 });
-        return submission(canvas, id);
+        return submission(context, id);
       }
       throw e;
     });
@@ -566,7 +561,7 @@ async function runOne(context, verifier, assignment) {
       // Wait for the endpoint or Canvas, whichever acknowledges first.
       for (let w = 0; w < 25 && V.submitAt === 0; w++) {
         if (w % 5 === 0) {
-          sub = await submission(verifier, id).catch(() => null);
+          sub = await submission(context, id).catch(() => null);
           if (confirmed(sub)) break;
         }
         await sleep(1000);
@@ -630,7 +625,7 @@ async function runOne(context, verifier, assignment) {
       }
       // Unknown answer: let Canvas be the judge before retrying.
       for (let i = 0; i < 12; i++) {
-        sub = await submission(verifier, id).catch(() => null);
+        sub = await submission(context, id).catch(() => null);
         if (confirmed(sub)) break;
         await sleep(5000);
       }
@@ -642,7 +637,7 @@ async function runOne(context, verifier, assignment) {
     // --- confirm in Canvas (short: Vocareum already answered success) ---
     const confirmDeadline = Date.now() + canvasWaitMs;
     while (Date.now() < confirmDeadline) {
-      sub = await submission(verifier, id).catch(() => null);
+      sub = await submission(context, id).catch(() => null);
       if (confirmed(sub)) break;
       await sleep(4000);
     }
@@ -718,7 +713,7 @@ try {
   let all;
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
-      all = await allAssignments(verifier);
+      all = await allAssignments(context);
       break;
     } catch (e) {
       if (!String(e).includes('SESSION_EXPIRED')) throw e;
@@ -801,12 +796,12 @@ try {
   await sleep(20000);
   const touched = new Set(results.map((r) => r.id));
   let after;
-  try { after = await allAssignments(verifier); }
+  try { after = await allAssignments(context); }
   catch (e) {
     if (!String(e).includes('SESSION_EXPIRED') || !await relogin(context)) throw e;
     await verifier.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
       { waitUntil: 'domcontentloaded', timeout: 60000 });
-    after = await allAssignments(verifier);
+    after = await allAssignments(context);
   }
   const missing = unscoredTouched(after, touched);
   const landed = after.filter((a) => touched.has(a.id) && isScored(a.submission)).length;
