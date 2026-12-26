@@ -58,7 +58,6 @@ jobs:
       cancel-in-progress: false
     env:
       CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LAB_CONCURRENCY: ${{ inputs.parallel }}
@@ -81,6 +80,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -90,6 +93,8 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
       - name: Log into Canvas
+        env:
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Check course prerequisites
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
@@ -119,7 +124,6 @@ jobs:
       cancel-in-progress: false
     env:
       CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LAB_CONCURRENCY: '4'
@@ -137,6 +141,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -146,8 +154,12 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
       - name: Log into Canvas
+        env:
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Retry only unscored labs and activities
+        env:
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee repair.log
@@ -166,7 +178,6 @@ jobs:
     timeout-minutes: 30
     env:
       CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LABS_EXPECT: ${{ needs.plan.outputs.labs_expect }}
@@ -180,6 +191,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -189,8 +204,12 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
       - name: Log into Canvas
+        env:
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify labs and activities against Canvas
+        env:
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
