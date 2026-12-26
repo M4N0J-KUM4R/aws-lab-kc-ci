@@ -1,0 +1,117 @@
+name: AWS re/Start - labs only
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Account ID from accounts.json
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      email: ${{ steps.account.outputs.email }}
+      course_id: ${{ steps.account.outputs.course_id }}
+      password_secret: ${{ steps.account.outputs.password_secret }}
+      labs_expect: ${{ steps.account.outputs.labs_expect }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+
+  labs:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    concurrency:
+      group: restart-labs-${{ inputs.account }}
+      cancel-in-progress: true
+    env:
+      CCET_EMAIL: ${{ needs.plan.outputs.email }}
+      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
+      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      LAB_CONCURRENCY: '5'
+      LAB_KIND: lab
+      LAB_LIMIT: '0'
+      LAB_READY_TIMEOUT: '900000'
+      LAB_CANVAS_WAIT: '60000'
+      HEADFUL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Locate Chrome
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - name: Start, submit, and exit labs
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
+      - name: Upload lab report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: labs-${{ inputs.account }}-${{ github.run_id }}
+          path: labs.log
+          if-no-files-found: warn
+
+  verify:
+    needs: [plan, labs]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CCET_EMAIL: ${{ needs.plan.outputs.email }}
+      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
+      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      LABS_EXPECT: ${{ needs.plan.outputs.labs_expect }}
+      VERIFY_KIND: labs
+      VERIFY_REPORT: ${{ github.workspace }}/verification.json
+      HEADFUL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Locate Chrome
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - name: Verify labs against Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
+      - name: Upload verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-verification-${{ inputs.account }}-${{ github.run_id }}
+          path: |
+            verification.json
+            verify.log
+          if-no-files-found: warn

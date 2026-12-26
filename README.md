@@ -16,8 +16,30 @@ are answered, with the result verified against the Canvas API.
 | `scripts/verify.mjs` | Canvas API check: labs submitted, KCs at 100 |
 | `accounts.json` | account/course roster and GitHub secret names (no passwords) |
 | `scripts/ci-matrix.mjs` | expands every account into KC and lab lanes |
+| `scripts/ci-account.mjs` | selects one account for the per-KC or lab workflow |
+| `scripts/kc-matrix.mjs` | discovers pending KC assignment IDs for one-job-per-KC execution |
 
 ## GitHub Actions
+
+### Maximum KC parallelism
+
+Use the dedicated workflows to give **each pending KC its own GitHub Actions
+job** and run the lab job separately. Dispatch one pair per learner; future
+learners need only an `accounts.json` row and matching password secret:
+
+```bash
+for account in acct4 acct5; do
+  gh workflow run aws-kc-per-job.yml --repo M4N0J-KUM4R/aws-lab-kc-ci -f account="$account"
+  gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci -f account="$account"
+done
+```
+
+The KC workflow queries Canvas first and creates one matrix job for each KC
+still below 100. GitHub schedules those jobs up to its runner limits. Re-run
+the workflow to retry only remaining KCs. Both workflows verify their own lane
+against Canvas and do not capture screenshots.
+
+### Combined workflow
 
 The workflow runs **one job per account, the accounts in parallel**: each job
 answers that account's Knowledge Checks, then drives its labs, then a
@@ -57,13 +79,11 @@ Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE
 
 ## Notes that cost time to learn
 
-- **One Vocareum session per student.** The labs and the Knowledge Checks are
-  both served by Vocareum and share a single session, so the two lanes of one
-  account run in sequence, never at the same time; running them side by side
-  invalidates the session (the popup lands on the signup page, "INVALID_SESSION")
-  and both lanes fail. Different accounts never share a session, so those run
-  side by side. The same rule applies to a local run and to a CI run of the
-  same account: one driver per account.
+- **Vocareum lab sessions can conflict within one account.** The combined
+  workflow therefore serializes its KC and lab lanes. The dedicated per-KC
+  workflow isolates each KC in a separate runner; current course KCs launch
+  through ContentController, whereas labs use Vocareum. If platform-side
+  concurrency limits cause failures, re-dispatch to target only unfinished KCs.
 - **Canvas is the only truth.** A lab counts as done when Canvas records a
   submission; a KC counts when its Canvas score is 100.
 - **Readiness comes from Vocareum**, from `a=labready` answering

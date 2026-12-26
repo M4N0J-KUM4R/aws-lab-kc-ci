@@ -12,6 +12,8 @@ const courseId = Number(env.CCET_COURSE_ID);
 const labsExpect = Number(env.LABS_EXPECT || 59);
 const kcsExpect = Number(env.KCS_EXPECT || 91);
 const strict = env.LABS_STRICT === '1';
+const verifyKind = env.VERIFY_KIND || 'both';
+if (!['both', 'kcs', 'labs'].includes(verifyKind)) throw Error('VERIFY_KIND must be both, kcs, or labs');
 
 if (!statePath || !fs.existsSync(statePath) || !courseId) {
   console.error('Set CCET_STATE and CCET_COURSE_ID.');
@@ -72,9 +74,9 @@ try {
 
   const labsDone = labsState.scored + labsState.submitted;
   const problems = [];
-  if (labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
-  if (strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
-  if (kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
+  if (verifyKind !== 'kcs' && labsDone !== labsExpect) problems.push(`labs ${labsDone}/${labsExpect}`);
+  if (verifyKind !== 'kcs' && strict && labsState.scored !== labsExpect) problems.push(`labs scored ${labsState.scored}/${labsExpect}`);
+  if (verifyKind !== 'labs' && kcsState.at100 !== kcsExpect) problems.push(`kcs at 100 ${kcsState.at100}/${kcsExpect}`);
 
   report.ok = problems.length === 0;
   report.problems = problems;
