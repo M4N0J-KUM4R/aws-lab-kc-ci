@@ -10,7 +10,7 @@ on:
       parallel:
         description: Concurrent lab/activity workers inside one shared Vocareum session
         required: false
-        default: '20'
+        default: '30'
         type: string
 
 permissions:
@@ -34,7 +34,7 @@ jobs:
 
   labs:
     needs: plan
-    runs-on: ubuntu-latest
+    runs-on: ${{ vars.LABS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 300
     concurrency:
       group: restart-labs-${{ inputs.account }}
@@ -54,6 +54,11 @@ jobs:
       HEADFUL: '1'
     steps:
       - uses: actions/checkout@v4
+      - name: Report runner capacity
+        run: |
+          echo "Runner: $RUNNER_NAME ($RUNNER_OS/$RUNNER_ARCH)"
+          nproc
+          free -h
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

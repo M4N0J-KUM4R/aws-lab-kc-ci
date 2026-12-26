@@ -646,8 +646,9 @@ try {
   let index = 0;
   const results = [];
   async function worker(w) {
-    // Stagger the launches: Vocareum keeps one session cookie per account.
-    await sleep(w * 8000);
+    // Spread Canvas page creation slightly. reserveLaunchSlot() separately
+    // enforces the slower Vocareum LTI spacing across all workers.
+    await sleep(w * 500);
     while (true) {
       const i = index++;
       if (i >= pending.length) break;

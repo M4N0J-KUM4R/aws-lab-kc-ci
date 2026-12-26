@@ -43,7 +43,7 @@ against Canvas and do not capture screenshots.
 
 Vocareum invalidates a learner's session when independent GitHub jobs launch
 the same learner's items simultaneously. Use one runner per account, with a
-shared browser context and twenty concurrent lab/activity workers instead.
+shared browser context and thirty concurrent lab/activity workers instead.
 LTI launches are spaced three seconds apart, while sandbox readiness waits and
 submissions overlap. Accounts run independently in parallel. The runner skips
 Canvas-submitted items and the verifier checks all 59 labs and 11 activities.
@@ -51,13 +51,19 @@ Canvas-submitted items and the verifier checks all 59 labs and 11 activities.
 ```bash
 for account in acct4 acct5; do
   gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=20
+    -f account="$account" -f parallel=30
 done
 ```
 
 The per-item matrix workflow remains available for diagnosis, but its default
 parallelism is one per account because independent jobs caused
 `ERROR:INVALID_SESSION` at high concurrency.
+
+The lab job uses the repository Actions variable `LABS_RUNNER` when set,
+otherwise `ubuntu-latest`. Set it to the label of a **configured Linux runner**
+with more CPU/RAM before running future accounts. The current personal GitHub
+Pro repository has no larger or self-hosted runner registered; setting a label
+without provisioning that runner would leave jobs queued.
 
 ### Combined workflow
 
@@ -88,7 +94,7 @@ export CCET_EMAIL='student@example.com' CCET_PASSWORD='...'
 export CCET_STATE=$PWD/state.json CCET_COURSE_ID=4721
 node scripts/login.mjs
 node scripts/run-kcs.mjs       # KC_LIMIT=0 -> every pending KC
-LAB_CONCURRENCY=20 LAB_KIND=both node scripts/run-labs.mjs
+LAB_CONCURRENCY=30 LAB_KIND=both node scripts/run-labs.mjs
 node scripts/verify.mjs        # exit code 1 when the targets are not met
 ```
 
