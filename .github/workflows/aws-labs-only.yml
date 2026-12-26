@@ -12,7 +12,7 @@ on:
         # cookies; the short LTI exchange is serialized to avoid session loss.
         description: Concurrent lab/activity workers in one Vocareum session
         required: false
-        default: '32'
+        default: '20'
         type: string
       agree_terms:
         description: Accept Vocareum Terms of Use if this learner is prompted
@@ -62,7 +62,7 @@ jobs:
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '900000'
+      LAB_READY_TIMEOUT: '600000'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7
@@ -115,13 +115,13 @@ jobs:
       CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      LAB_CONCURRENCY: '1'
+      LAB_CONCURRENCY: '4'
       LAB_KIND: both
       LAB_LIMIT: '0'
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '900000'
+      LAB_READY_TIMEOUT: '600000'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7
