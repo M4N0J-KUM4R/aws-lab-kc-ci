@@ -31,14 +31,16 @@ try {
     if (!survey) throw Error('Learner Intake Survey not found');
     if (!survey.requirement?.completed) {
       await page.goto(`${root}/quizzes/${survey.content_id}/take`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-      if (await page.locator('#take_quiz_link').count()) {
-        await page.locator('#take_quiz_link').click({ noWaitAfter: true });
-        await page.waitForTimeout(1000);
-        if (await page.locator('#take_quiz_link').count()) await page.locator('#take_quiz_link').click({ noWaitAfter: true });
-        if (await page.getByRole('button', { name: 'Begin' }).count()) {
-          await page.getByRole('button', { name: 'Begin' }).click({ noWaitAfter: true });
+      for (let attempt = 0; attempt < 5 && !(await page.locator('.question:visible').count()); attempt++) {
+        const begin = page.getByRole('button', { name: 'Begin' }).first();
+        if (await begin.count() && await begin.isVisible()) {
+          await begin.click({ noWaitAfter: true });
+        } else if (await page.locator('#take_quiz_link').count()) {
+          await page.locator('#take_quiz_link').click({ noWaitAfter: true, timeout: 10000 });
         }
+        await page.waitForTimeout(1200);
       }
+      if (!(await page.locator('.question:visible').count())) throw Error(`Survey did not start: ${page.url()}`);
       for (let index = 0; index < 15; index++) {
         const q = page.locator('.question:visible').first();
         await q.waitFor({ state: 'visible', timeout: 30000 });
