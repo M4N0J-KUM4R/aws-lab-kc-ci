@@ -39,11 +39,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Install Blood Browser
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
-            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/blood-browser" version
+        run: bash scripts/install-blood-browser.sh
       - name: Log into Canvas
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
@@ -92,11 +88,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Install Blood Browser
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
-            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/blood-browser" version
+        run: bash scripts/install-blood-browser.sh
       - name: Log into Canvas
         run: node scripts/login.mjs
       - name: Complete assigned KC
@@ -134,11 +126,7 @@ jobs:
           cache: npm
       - run: npm ci --no-audit --no-fund
       - name: Install Blood Browser
-        run: |
-          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
-            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-          "$HOME/.local/bin/blood-browser" version
+        run: bash scripts/install-blood-browser.sh
       - name: Log into Canvas
         run: node scripts/login.mjs
       - name: Verify KCs against Canvas
