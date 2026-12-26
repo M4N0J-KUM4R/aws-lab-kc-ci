@@ -61,11 +61,11 @@ process.on('unhandledRejection', (e) => {
 });
 
 async function allAssignments(page) {
-  return await page.evaluate(async (cid) => {
+  const read = page.evaluate(async (cid) => {
     let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`;
     const all = [];
     while (url) {
-      const r = await fetch(url, { credentials: 'include' });
+      const r = await fetch(url, { credentials: 'include', signal: AbortSignal.timeout(25000) });
       // 401 means the Canvas session expired; the caller re-logs in.
       if (r.status === 401) throw Error('SESSION_EXPIRED');
       if (!r.ok) throw Error(`Canvas assignments HTTP ${r.status}`);
@@ -83,6 +83,13 @@ async function allAssignments(page) {
       },
     }));
   }, courseId);
+  let timer;
+  try {
+    return await Promise.race([
+      read,
+      new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Canvas assignment list timed out')), 45000); }),
+    ]);
+  } finally { clearTimeout(timer); }
 }
 
 async function submission(page, id) {
@@ -675,7 +682,9 @@ async function runOne(context, verifier, assignment) {
   }
 }
 
+log({ event: 'startup', tag, stage: 'browser-launch' });
 const browser = await launch();
+log({ event: 'startup', tag, stage: 'browser-connected' });
 
 /** Canvas student sessions expire; log back in and continue. */
 async function relogin(context) {
@@ -701,8 +710,10 @@ async function relogin(context) {
 try {
   const context = await browser.newContext({ storageState: statePath });
   const verifier = await context.newPage();
+  log({ event: 'startup', tag, stage: 'canvas-navigate' });
   await verifier.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
     { waitUntil: 'domcontentloaded', timeout: 60000 });
+  log({ event: 'startup', tag, stage: 'canvas-loaded' });
 
   let all;
   for (let attempt = 0; attempt < 3; attempt++) {
