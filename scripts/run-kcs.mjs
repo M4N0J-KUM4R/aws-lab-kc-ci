@@ -69,7 +69,9 @@ try {
   console.log(JSON.stringify({ event: 'kc-final', ...summary }));
   fs.writeFileSync(env.KC_REPORT || 'kc-report.json', JSON.stringify({ ...summary, results: all }, null, 1));
   const targetId = Number(env.KC_ASSIGNMENT_ID || 0);
-  if (targetId && summary.kcPending.some(item => item.startsWith(`${targetId}:`))) {
+  const targetIds = (env.KC_ASSIGNMENT_IDS || '').split(',').map(s => Number(s.trim())).filter(Boolean);
+  const wanted = targetIds.length ? targetIds : (targetId ? [targetId] : []);
+  if (wanted.some(id => summary.kcPending.some(item => item.startsWith(`${id}:`)))) {
     process.exitCode = 1;
   }
 } finally {

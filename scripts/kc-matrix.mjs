@@ -31,7 +31,23 @@ try {
   const pending = kcs.filter(kc => !kc.at100).map(kc => ({ assignment_id: kc.id }));
   console.log(`kc_total=${kcs.length}`);
   console.log(`kc_pending=${pending.length}`);
-  console.log(`kc_matrix=${JSON.stringify({ include: pending.length ? pending : [{ assignment_id: 0 }] })}`);
+
+  // One job per KC means one Chrome tree per KC: 91 jobs (and 91 browser
+  // trees) for a single account. With KC_BATCH the pending KCs are grouped so
+  // one browser answers several KCs, which is what the runner can do.
+  const batchSize = Number(process.env.KC_BATCH || 0);
+  let matrix;
+  if (batchSize > 1) {
+    const include = [];
+    for (let i = 0; i < pending.length; i += batchSize) {
+      const ids = pending.slice(i, i + batchSize).map(p => p.assignment_id);
+      include.push({ batch: Math.floor(i / batchSize) + 1, assignment_ids: ids.join(',') });
+    }
+    matrix = { include: include.length ? include : [{ batch: 0, assignment_ids: '0' }] };
+  } else {
+    matrix = { include: pending.length ? pending : [{ assignment_id: 0 }] };
+  }
+  console.log(`kc_matrix=${JSON.stringify(matrix)}`);
 } finally {
   await closeBrowser(browser);
 }

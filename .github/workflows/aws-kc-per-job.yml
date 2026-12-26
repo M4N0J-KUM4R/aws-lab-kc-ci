@@ -12,6 +12,11 @@ on:
         required: false
         default: '64'
         type: string
+      batch:
+        description: Knowledge Checks per job (one browser answers several KCs)
+        required: false
+        default: '12'
+        type: string
 
 permissions:
   contents: read
@@ -62,6 +67,7 @@ jobs:
         env:
           CCET_STATE: ${{ github.workspace }}/state.json
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          KC_BATCH: ${{ inputs.batch }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/kc-matrix.mjs >> "$GITHUB_OUTPUT"
       - name: Check course prerequisites
         env:
@@ -72,7 +78,7 @@ jobs:
   kc:
     needs: plan
     if: ${{ needs.plan.outputs.kc_pending != '0' }}
-    name: ${{ inputs.account }} / KC ${{ matrix.assignment_id }}
+    name: ${{ inputs.account }} / KC batch ${{ matrix.batch }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -80,14 +86,14 @@ jobs:
       max-parallel: ${{ fromJSON(inputs.parallel) }}
       matrix: ${{ fromJSON(needs.plan.outputs.kc_matrix) }}
     concurrency:
-      group: restart-kc-${{ inputs.account }}-${{ matrix.assignment_id }}
+      group: restart-kc-${{ inputs.account }}-${{ matrix.batch }}
       cancel-in-progress: true
     env:
       CCET_EMAIL: ${{ needs.plan.outputs.email }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      KC_ASSIGNMENT_ID: ${{ matrix.assignment_id }}
-      KC_LIMIT: '1'
+      KC_ASSIGNMENT_IDS: ${{ matrix.assignment_ids }}
+      KC_LIMIT: '0'
       KC_PASSES: '3'
       KC_REPORT: ${{ github.workspace }}/kc-report.json
     steps:
@@ -123,7 +129,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: kc-failure-${{ inputs.account }}-${{ matrix.assignment_id }}-${{ github.run_id }}
+          name: kc-failure-${{ inputs.account }}-${{ matrix.batch }}-${{ github.run_id }}
           path: |
             kc-report.json
             kc.log

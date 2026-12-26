@@ -20,7 +20,9 @@ async (page) => {
    return a;
  }
  const targetId=Number(process.env.KC_ASSIGNMENT_ID||0);
- const pending=(await getAll()).filter(a=>a.name.startsWith('KC ')&&a.submission?.score!==100&&(!targetId||a.id===targetId)).slice(0,LIMIT>0?LIMIT:undefined);
+ const targetIds=(process.env.KC_ASSIGNMENT_IDS||'').split(',').map(s=>Number(s.trim())).filter(Boolean);
+ const wanted=(a)=> targetIds.length ? targetIds.includes(a.id) : (!targetId||a.id===targetId);
+ const pending=(await getAll()).filter(a=>a.name.startsWith('KC ')&&a.submission?.score!==100&&wanted(a)).slice(0,LIMIT>0?LIMIT:undefined);
  const out=[];
  // A control can be matched case-insensitively: the course shells name the
  // same button "submit", "Submit" or "SUBMIT".
