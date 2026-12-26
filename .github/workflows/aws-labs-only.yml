@@ -10,7 +10,7 @@ on:
       parallel:
         description: Concurrent lab/activity workers inside one shared Vocareum session
         required: false
-        default: '12'
+        default: '20'
         type: string
 
 permissions:
@@ -47,7 +47,7 @@ jobs:
       LAB_CONCURRENCY: ${{ inputs.parallel }}
       LAB_KIND: both
       LAB_LIMIT: '0'
-      LAB_LAUNCH_SPACING_MS: '5000'
+      LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_READY_TIMEOUT: '900000'
       LAB_CANVAS_WAIT: '60000'

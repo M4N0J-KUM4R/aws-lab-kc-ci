@@ -168,12 +168,17 @@ async function clickOwn(popup, selector, textRe) {
         }
         if (await el.isVisible().catch(() => false)) {
           try {
-            await el.click({ timeout: 25000 });
+            await el.click({ timeout: 3000 });
+            return true;
           } catch (e) {
             lastClickError = String(e).split('\n')[0].slice(0, 160);
-            await el.click({ timeout: 8000, force: true }).catch(() => {});
+            // An overlay can keep Playwright waiting even though the element's
+            // own handler is usable. DOM click avoids another long timeout.
+            const clicked = await el.evaluate((node) => { node.click(); return true; }).catch(() => false);
+            if (clicked) return true;
+            try { await el.click({ timeout: 2000, force: true }); return true; }
+            catch { /* try another frame */ }
           }
-          return true;
         }
       }
     } catch { /* next frame */ }
@@ -223,9 +228,10 @@ async function invoke(popup, fnName, selector, args = []) {
  * round-trip, so WAIT for its "Yes" button (data-handler="0") instead of
  * checking once.
  */
-async function confirmDialog(popup, waitMs = 30000) {
+async function confirmDialog(popup, waitMs = 30000, answered = () => false) {
   const deadline = Date.now() + waitMs;
   while (Date.now() < deadline) {
+    if (answered()) return 'answered-without-dialog';
     for (const f of ownFrames(popup)) {
       try {
         const yes = f.locator(
@@ -459,17 +465,25 @@ async function runOne(context, verifier, assignment) {
       V.submitOk = null;
       V.submitMsg = '';
       V.submitAt = 0;
-      let clicked = await clickOwn(popup, '#btn-submitasn');
-      if (!clicked) {
-        clicked = !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
-          || !!(await clickByText(popup, /submit/i));
-      }
+      // Prefer the workbench handler / DOM click. A normal Playwright click
+      // waited 25s behind overlays and often did not fire, adding a whole
+      // retry cycle despite the lab being ready.
+      let clicked = !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
+        || await clickOwn(popup, '#btn-submitasn')
+        || !!(await clickByText(popup, /submit/i));
       if (!clicked) throw Error('submit control not found');
       notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' err:' + lastClickError : ''}`);
-      await confirmDialog(popup);
+      await confirmDialog(popup, 15000, () => V.submitAt > 0);
 
-      // Wait for the endpoint's answer.
-      for (let w = 0; w < 40 && V.submitAt === 0; w++) await sleep(1000);
+      // Wait for the endpoint or Canvas, whichever acknowledges first.
+      for (let w = 0; w < 25 && V.submitAt === 0; w++) {
+        if (w % 5 === 0) {
+          sub = await submission(verifier, id).catch(() => null);
+          if (isSubmitted(sub)) break;
+        }
+        await sleep(1000);
+      }
+      if (isSubmitted(sub)) break;
       if (V.submitOk) break;
       if (/still loading|not started/i.test(V.submitMsg || '')) {
         notes.push(`retry:${V.submitMsg.slice(0, 40)}`);

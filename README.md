@@ -43,15 +43,15 @@ against Canvas and do not capture screenshots.
 
 Vocareum invalidates a learner's session when independent GitHub jobs launch
 the same learner's items simultaneously. Use one runner per account, with a
-shared browser context and twelve concurrent lab/activity workers instead.
-LTI launches are spaced five seconds apart, while sandbox readiness waits and
+shared browser context and twenty concurrent lab/activity workers instead.
+LTI launches are spaced three seconds apart, while sandbox readiness waits and
 submissions overlap. Accounts run independently in parallel. The runner skips
 Canvas-submitted items and the verifier checks all 59 labs and 11 activities.
 
 ```bash
 for account in acct4 acct5; do
   gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=12
+    -f account="$account" -f parallel=20
 done
 ```
 
@@ -88,13 +88,13 @@ export CCET_EMAIL='student@example.com' CCET_PASSWORD='...'
 export CCET_STATE=$PWD/state.json CCET_COURSE_ID=4721
 node scripts/login.mjs
 node scripts/run-kcs.mjs       # KC_LIMIT=0 -> every pending KC
-node scripts/run-labs.mjs      # LAB_CONCURRENCY=5, LAB_KIND=lab
+LAB_CONCURRENCY=20 LAB_KIND=both node scripts/run-labs.mjs
 node scripts/verify.mjs        # exit code 1 when the targets are not met
 ```
 
 Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE_ID`,
 `KC_LIMIT` (0 = all), `KC_PASSES`, `LAB_CONCURRENCY`, `LAB_KIND` (`lab` / `activity`),
-`LAB_LIMIT`, `LAB_READY_TIMEOUT`, `LAB_CANVAS_WAIT`, `LAB_FORCE_RESUBMIT=1`,
+`LAB_LIMIT`, `LAB_LAUNCH_SPACING_MS`, `LAB_READY_TIMEOUT`, `LAB_CANVAS_WAIT`, `LAB_FORCE_RESUBMIT=1`,
 `LABS_EXPECT`, `KCS_EXPECT`, `HEADFUL=1`, `CHROME_PATH`.
 
 ## Notes that cost time to learn
@@ -111,8 +111,8 @@ Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE
   submitting too early is rejected with "The lab is still loading".
 - **Vocareum sessions may collide.** A launch can invalidate another popup
   (`INVALID_SESSION`, with the popup landing on signup). The runner retries
-  lost sessions; use bounded matrix concurrency rather than unlimited
-  fan-out. Do not run two separate workflows for the same student at once.
+  lost sessions; use a shared browser context rather than independent
+  matrix jobs. Do not run two separate workflows for the same student at once.
 - **Lab controls in these shells:** `#startawslab`, `#endawslab`,
   `#btn-submitasn`. The submit confirmation is a bootbox that only appears
   after a round trip, so wait for it.
