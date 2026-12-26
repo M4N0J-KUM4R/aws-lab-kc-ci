@@ -20,7 +20,10 @@ if (wanted) for (const name of wanted) if (!names.has(name)) throw Error(`Unknow
 const accounts = wanted ? all.filter(row => wanted.has(row.account)) : all;
 if (!accounts.length) throw Error('No accounts selected');
 
-const work = accounts.flatMap(row => ['kcs', 'labs'].map(lane => ({ ...row, lane })));
-console.log(`work_matrix=${JSON.stringify({ include: work })}`);
+// The lanes of one account run in sequence, not side by side: labs and KCs
+// share the single Vocareum session of that student. So the matrix carries
+// accounts, not account/lane pairs.
+const work = accounts.map(row => ({ ...row }));
+console.log(`account_matrix=${JSON.stringify({ include: work })}`);
 console.log(`verify_matrix=${JSON.stringify({ include: accounts })}`);
 console.log(`account_count=${accounts.length}`);

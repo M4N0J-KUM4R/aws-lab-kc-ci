@@ -1,6 +1,16 @@
 name: AWS re/Start - labs and Knowledge Checks
 
-# Code pushes never launch duplicate student sessions. Add learners in accounts.json.
+# One job per student account, all accounts in parallel.
+#
+# The two lanes of an account run in sequence, not in parallel: the labs and
+# the Knowledge Checks are both served by Vocareum and share ONE session per
+# student, so two lanes on the same account at the same time invalidate each
+# other (the popup lands on the signup page and the runs fail). Different
+# accounts never share a session, so those do run side by side.
+#
+# Each job: log in -> answer every KC that is not yet at 100 -> start, wait for
+# ready, submit and exit every remaining lab -> verify against the Canvas API
+# (the only source of truth).
 on:
   workflow_dispatch:
     inputs:
@@ -16,28 +26,28 @@ jobs:
   plan:
     runs-on: ubuntu-latest
     outputs:
-      work_matrix: ${{ steps.matrix.outputs.work_matrix }}
+      account_matrix: ${{ steps.matrix.outputs.account_matrix }}
       verify_matrix: ${{ steps.matrix.outputs.verify_matrix }}
     steps:
       - uses: actions/checkout@v4
       - id: matrix
-        name: Build account and lane matrices
+        name: Build account matrices
         env:
           ACCOUNT_FILTER: ${{ inputs.accounts }}
         run: node scripts/ci-matrix.mjs >> "$GITHUB_OUTPUT"
 
-  work:
+  kcs:
     needs: plan
-    name: ${{ matrix.account }} / ${{ matrix.lane }}
+    name: ${{ matrix.account }} / knowledge checks
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       max-parallel: 20
-      matrix: ${{ fromJSON(needs.plan.outputs.work_matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.account_matrix) }}
     concurrency:
-      group: aws-restart-${{ matrix.account }}-${{ matrix.lane }}
-      cancel-in-progress: true
+      group: aws-restart-${{ matrix.account }}
+      cancel-in-progress: false
     env:
       CCET_EMAIL: ${{ matrix.email }}
       CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
@@ -64,16 +74,62 @@ jobs:
       - name: Log into Canvas
         run: xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/login.mjs
       - name: Knowledge Checks
-        if: matrix.lane == 'kcs'
         env:
           KC_LIMIT: '0'
-          KC_PASSES: '3'
+          KC_PASSES: '4'
           KC_REPORT: ${{ github.workspace }}/kc-report.json
         run: |
           set -o pipefail
           xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-kcs.mjs | tee kc.log
+      - name: Upload KC report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kc-report-${{ matrix.account }}-${{ github.run_id }}
+          path: |
+            kc-report.json
+            kc.log
+          if-no-files-found: warn
+
+  labs:
+    needs: [plan, kcs]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    name: ${{ matrix.account }} / labs
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 20
+      matrix: ${{ fromJSON(needs.plan.outputs.account_matrix) }}
+    concurrency:
+      group: aws-restart-${{ matrix.account }}
+      cancel-in-progress: false
+    env:
+      CCET_EMAIL: ${{ matrix.email }}
+      CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+      CCET_COURSE_ID: ${{ matrix.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      HEADFUL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: Locate Chrome and display
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          "$CHROME" --version
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/login.mjs
       - name: Labs
-        if: matrix.lane == 'labs'
         env:
           LAB_CONCURRENCY: '5'
           LAB_KIND: lab
@@ -82,20 +138,30 @@ jobs:
           LAB_CANVAS_WAIT: '60000'
         run: |
           set -o pipefail
-          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-labs.mjs | tee labs.log
-      - name: Upload lane report
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-labs.mjs | tee -a labs.log
+      # A lab can be recorded as submitted and still carry no score. This pass
+      # re-drives exactly those; labs that already have a score are skipped.
+      - name: Labs without a score yet
+        env:
+          LAB_CONCURRENCY: '3'
+          LAB_KIND: lab
+          LAB_LIMIT: '0'
+          LAB_FORCE_RESUBMIT: '1'
+          LAB_READY_TIMEOUT: '900000'
+          LAB_CANVAS_WAIT: '60000'
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args='-screen 0 1920x1080x24' node scripts/run-labs.mjs | tee -a labs.log
+      - name: Upload lab report
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: report-${{ matrix.account }}-${{ matrix.lane }}-${{ github.run_id }}
-          path: |
-            kc-report.json
-            kc.log
-            labs.log
+          name: lab-report-${{ matrix.account }}-${{ github.run_id }}
+          path: labs.log
           if-no-files-found: warn
 
   verify:
-    needs: [plan, work]
+    needs: [plan, kcs, labs]
     if: ${{ always() && needs.plan.result == 'success' }}
     name: ${{ matrix.account }} / verify
     runs-on: ubuntu-latest

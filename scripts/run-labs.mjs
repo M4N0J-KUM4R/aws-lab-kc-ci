@@ -362,14 +362,23 @@ async function runOne(context, verifier, assignment) {
     // Some labs (the PF "Practitioner Fundamentals" ones) have no sandbox at
     // all: no Start Lab button and labready stays "not started" forever.
     // Those are submitted directly.
+    //
+    // The editor page renders late, so a single check can miss a Start button
+    // that is about to appear and misread a sandbox lab as a doc-lab. Poll for
+    // it instead, and correct the decision later if Vocareum answers that the
+    // lab must be started before it can be submitted.
     const hasStart = await (async () => {
-      for (const f of ownFrames(popup)) {
-        const n = await f.locator('#startawslab').count().catch(() => 0);
-        if (n) return true;
+      const deadline = Date.now() + 25000;
+      while (Date.now() < deadline) {
+        for (const f of ownFrames(popup)) {
+          const n = await f.locator('#startawslab').count().catch(() => 0);
+          if (n) return true;
+        }
+        await sleep(2000);
       }
       return false;
     })();
-    const docLab = !hasStart;
+    let docLab = !hasStart;
     if (docLab) notes.push('doc-lab');
 
     // --- start ---
@@ -445,6 +454,24 @@ async function runOne(context, verifier, assignment) {
       if (/still loading|not started/i.test(V.submitMsg || '')) {
         notes.push(`retry:${V.submitMsg.slice(0, 40)}`);
         await sleep(20000);
+        continue;
+      }
+      // The lab has a sandbox but was never started (or the sandbox ended).
+      // Start it, wait for it, and submit again.
+      if (/must be started/i.test(V.submitMsg || '')) {
+        notes.push(`start-required:${V.submitMsg.slice(0, 30)}`);
+        docLab = false;
+        const hit = await invoke(popup, 'startawslab', '#startawslab', [1])
+          || await clickOwn(popup, '#startawslab')
+          || await clickByText(popup, /start\s*lab/i);
+        notes.push(`restart:${hit || 'none'}`);
+        if (hit) { await sleep(2500); await confirmDialog(popup, 8000); await dismissOverlays(popup); }
+        const dl = Date.now() + readyTimeout;
+        while (Date.now() < dl) {
+          st = await labState(popup, scope);
+          if (st.state === 'ready') break;
+          await sleep(5000);
+        }
         continue;
       }
       // Unknown answer: let Canvas be the judge before retrying.
