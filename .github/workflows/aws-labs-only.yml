@@ -1,4 +1,4 @@
-name: AWS re/Start - labs only
+name: AWS re/Start - labs and activities shared session
 
 on:
   workflow_dispatch:
@@ -6,6 +6,11 @@ on:
       account:
         description: Account ID from accounts.json
         required: true
+        type: string
+      parallel:
+        description: Concurrent lab/activity workers inside one shared Vocareum session
+        required: false
+        default: '12'
         type: string
 
 permissions:
@@ -19,6 +24,7 @@ jobs:
       course_id: ${{ steps.account.outputs.course_id }}
       password_secret: ${{ steps.account.outputs.password_secret }}
       labs_expect: ${{ steps.account.outputs.labs_expect }}
+      activities_expect: ${{ steps.account.outputs.activities_expect }}
     steps:
       - uses: actions/checkout@v4
       - id: account
@@ -38,9 +44,11 @@ jobs:
       CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      LAB_CONCURRENCY: '5'
-      LAB_KIND: lab
+      LAB_CONCURRENCY: ${{ inputs.parallel }}
+      LAB_KIND: both
       LAB_LIMIT: '0'
+      LAB_LAUNCH_SPACING_MS: '5000'
+      LAB_FAIL_ON_MISSING: '1'
       LAB_READY_TIMEOUT: '900000'
       LAB_CANVAS_WAIT: '60000'
       HEADFUL: '1'
@@ -61,7 +69,7 @@ jobs:
           fi
       - name: Log into Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
-      - name: Start, submit, and exit labs
+      - name: Start, submit, and exit labs and activities
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
@@ -84,7 +92,8 @@ jobs:
       CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LABS_EXPECT: ${{ needs.plan.outputs.labs_expect }}
-      VERIFY_KIND: labs
+      ACTS_EXPECT: ${{ needs.plan.outputs.activities_expect }}
+      VERIFY_KIND: lab-activities
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
       HEADFUL: '1'
     steps:
@@ -104,7 +113,7 @@ jobs:
           fi
       - name: Log into Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
-      - name: Verify labs against Canvas
+      - name: Verify labs and activities against Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()

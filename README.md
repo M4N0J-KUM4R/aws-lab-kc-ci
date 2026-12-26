@@ -39,30 +39,29 @@ still below 100. GitHub schedules those jobs up to its runner limits. Re-run
 the workflow to retry only remaining KCs. Both workflows verify their own lane
 against Canvas and do not capture screenshots.
 
-### One job per lab or activity
+### Concurrent labs and activities with one shared Vocareum session
 
-The lab/activity matrix discovers unfinished Vocareum assignments and creates
-one GitHub job for each item. Each job only starts, waits for readiness,
-submits, and exits its assigned item; it does not provision AWS resources.
-The default cap is 70 jobs per account (59 labs plus 11 activities), so every
-pending item can be scheduled concurrently. Two accounts can run in parallel.
-The final job checks the expected lab and activity totals in Canvas. To run or
-retry only unfinished items:
+Vocareum invalidates a learner's session when independent GitHub jobs launch
+the same learner's items simultaneously. Use one runner per account, with a
+shared browser context and twelve concurrent lab/activity workers instead.
+LTI launches are spaced five seconds apart, while sandbox readiness waits and
+submissions overlap. Accounts run independently in parallel. The runner skips
+Canvas-submitted items and the verifier checks all 59 labs and 11 activities.
 
 ```bash
 for account in acct4 acct5; do
-  gh workflow run aws-lab-activity-per-job.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=70
+  gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
+    -f account="$account" -f parallel=12
 done
 ```
 
-Set `parallel` lower if Vocareum returns session errors. Do not overlap this workflow with the
-labs-only or combined workflow for the same account. To queue behind an
-existing same-account run instead, pass `-f after_run=RUN_ID`.
+The per-item matrix workflow remains available for diagnosis, but its default
+parallelism is one per account because independent jobs caused
+`ERROR:INVALID_SESSION` at high concurrency.
 
 ### Combined workflow
 
-The workflow runs **one job per account, the accounts in parallel**: each job
+The combined workflow runs **one job per account, the accounts in parallel**: each job
 answers that account's Knowledge Checks, then drives its labs, then a
 verification job checks the result against the Canvas API. Each lab lane opens
 up to five Vocareum labs concurrently. Code pushes do not start jobs, preventing

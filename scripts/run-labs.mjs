@@ -37,6 +37,7 @@ const kind = env.LAB_KIND || 'both';
 const assignmentId = Number(env.LAB_ASSIGNMENT_ID || 0);
 const tag = env.CCET_TAG || process.argv[2] || '';
 const readyTimeout = Number(env.LAB_READY_TIMEOUT || 900000);
+const launchSpacingMs = Math.max(0, Number(env.LAB_LAUNCH_SPACING_MS || 5000));
 // How long to wait for Canvas to show the submission. Vocareum already
 // answered success:true, so this is a short confirmation, not the gate.
 const canvasWaitMs = Number(env.LAB_CANVAS_WAIT || 45000);
@@ -289,6 +290,7 @@ async function dismissStateModal(popup) {
  */
 async function openPopup(canvas) {
   for (let attempt = 0; attempt < 5; attempt++) {
+    await reserveLaunchSlot();
     const popupPromise = canvas.waitForEvent('popup', { timeout: 90000 });
     // If the click below fails, this promise is never awaited and would reject
     // later as an unhandled rejection, taking the whole runner down.
@@ -311,6 +313,23 @@ async function openPopup(canvas) {
     await sleep(3000 + attempt * 4000);
   }
   throw Error('popup never reached the workbench');
+}
+
+// All workers share one browser context and therefore one Vocareum cookie.
+// Space out LTI logins without serializing the long-running lab work itself.
+let launchSlots = Promise.resolve();
+let lastLaunchAt = 0;
+async function reserveLaunchSlot() {
+  const previous = launchSlots;
+  let release;
+  launchSlots = new Promise((resolve) => { release = resolve; });
+  await previous;
+  try {
+    await sleep(Math.max(0, lastLaunchAt + launchSpacingMs - Date.now()));
+    lastLaunchAt = Date.now();
+  } finally {
+    release();
+  }
 }
 
 async function runOne(context, verifier, assignment) {
