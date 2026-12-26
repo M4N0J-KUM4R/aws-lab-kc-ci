@@ -12,8 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     env:
-      CCET_STATE: ${{ runner.temp }}/session.json
-      REPORT: ${{ runner.temp }}/pending.json
+      CCET_STATE: /tmp/manoj-session.json
+      REPORT: /tmp/manoj-pending.json
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
