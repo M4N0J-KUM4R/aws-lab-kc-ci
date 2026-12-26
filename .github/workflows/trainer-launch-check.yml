@@ -13,6 +13,13 @@ on:
         options:
           - trainer
           - r58-active
+      sample:
+        description: Number of pending launch probes
+        type: choice
+        default: batch
+        options:
+          - one
+          - batch
 permissions:
   contents: read
 jobs:
@@ -40,6 +47,7 @@ jobs:
       - name: Time KC launches (no submissions)
         env:
           ACCOUNT_ID: ${{ inputs.account }}
+          LAUNCH_SAMPLE: ${{ inputs.sample }}
           LAUNCH_SCOPE: ${{ inputs.scope }}
           CCET_STATE: ${{ runner.temp }}/state.json
         run: node scripts/trainer-launch-check.mjs

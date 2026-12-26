@@ -2,6 +2,7 @@
 import { performance } from 'node:perf_hooks';
 import { request } from 'playwright-core';
 import { launch, closeBrowser } from './browser.mjs';
+import { welcomeLoaded, welcomeSignals } from './welcome-signals.mjs';
 import { retryFailedLaunch } from './kc-retry.mjs';
 
 const titles = ['Introduction to Programming', 'An Introduction to Linux', 'Linux Command Line',
@@ -45,7 +46,14 @@ try {
   browser = await launch();
   const ctx = await browser.newContext({storageState:state});
   const batchStart = performance.now();
-  const results = await Promise.all(titles.map(async (title,index) => {
+  const single = process.env.LAUNCH_SAMPLE === 'one';
+  let targets = titles.map((title,index)=>({title,index}));
+  if (single) {
+    if (!activeR58) throw Error('Single pending sample requires R58 scope');
+    targets = targets.filter(({index})=>assignments.some(a=>a.id===r58Ids[index] && Object.hasOwn(a,'submission') && Number(a.submission?.score)!==100 && !a.locked_for_user)).slice(0,1);
+    if (!targets.length) throw Error('No unlocked pending KC in the R58 diagnostic list');
+  }
+  const results = await Promise.all(targets.map(async ({title,index}) => {
     const started = performance.now();
     const normalize = name => name.trim().replace(/^KC\s*[-–—]\s*/i,'').toLowerCase();
     const items = assignments.filter(a => /^KC\b/i.test(a.name) && (activeR58 ? a.id === r58Ids[index] : normalize(a.name) === normalize(title)));
@@ -67,13 +75,22 @@ try {
         while(performance.now()<until){
           if(popup.isClosed()) throw Error('popup closed');
           if(/\/(?:login|signin)(?:\/|$)/i.test(new URL(popup.url()).pathname)) throw Error('sign-in required');
-          const frame=popup.frames().find(f=>/^ScormContent$/i.test(f.name()) && /^https?:/i.test(f.url()));
-          if(frame && await frame.locator('body').isVisible().catch(()=>false))
-            return {title,result:'loaded',attempts:attempt,firstError,seconds:secs(started)};
-          await new Promise(r=>setTimeout(r,250));
+          const flags = await Promise.all(popup.frames().map(async f=>{
+            try {
+              // The body of a hidden child frame may report itself visible.
+              for (let child=f;child.parentFrame();child=child.parentFrame()) {
+                const el=await child.frameElement();
+                try { if(!await el.isVisible()) return null; } finally { await el.dispose(); }
+              }
+              return await f.evaluate(welcomeSignals,title);
+            } catch { return null; } // navigation can detach a frame mid-poll
+          }));
+          const evidence=flags.filter(Boolean);
+          observed={frames:flags.length,visibleFrames:evidence.filter(s=>s.visible).length,
+            signals:[...new Set(evidence.flatMap(s=>Object.keys(s).filter(k=>s[k] && k!=='visible')))].sort()};
+          if(evidence.some(welcomeLoaded)) return {title,result:'loaded',observed,attempts:attempt,firstError,seconds:secs(started)};
+          await new Promise(r=>setTimeout(r,850));
         }
-        const frames = popup.frames();
-        observed = {frameCount:frames.length, namedContent:frames.some(f=>/^ScormContent$/i.test(f.name())), blankPopup:popup.url()==='about:blank'};
         throw Error('SCORM content did not load');
       } catch(e) {
         const known=['SCORM content did not load','LTI popup did not open','sign-in required','popup closed'];
