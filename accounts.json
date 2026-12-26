@@ -16,5 +16,68 @@
     "labs_expect": 59,
     "activities_expect": 11,
     "kcs_expect": 91
+  },
+  {
+    "account": "arpan28",
+    "course_id": 4721,
+    "email": "arpansharawat28@gmail.com",
+    "password_secret": "PW_ARPAN28",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "lakshay1905",
+    "course_id": 4723,
+    "email": "lakshaybansal1905@gmail.com",
+    "password_secret": "PW_LAKSHAY1905",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "arshk9587",
+    "course_id": 4722,
+    "email": "arshk9587@gmail.com",
+    "password_secret": "PW_ARSHK9587",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "rahulp2102004",
+    "course_id": 4721,
+    "email": "rahulp.2102004@gmail.com",
+    "password_secret": "PW_RAHULP2102004",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "rohancsemait",
+    "course_id": 4722,
+    "email": "rohan.cse.mait@gmail.com",
+    "password_secret": "PW_ROHANCSEMAIT",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "gargradhika1616",
+    "course_id": 4720,
+    "email": "gargradhika1616@gmail.com",
+    "password_secret": "PW_GARGRADHIKA1616",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "tanishqsethi04",
+    "course_id": 4722,
+    "email": "tanishqsethi04@gmail.com",
+    "password_secret": "PW_TANISHQSETHI04",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
   }
 ]
