@@ -1,4 +1,5 @@
 // Launch-only diagnostic. No answer key, assessment interaction, or submissions.
+import { probePool } from './probe-memory.mjs';
 import { performance } from 'node:perf_hooks';
 import { chromium, request } from 'playwright-core';
 import { closeBrowser } from './browser.mjs';
@@ -55,7 +56,7 @@ try {
     targets = targets.filter(({index})=>assignments.some(a=>a.id===r58Ids[index] && Object.hasOwn(a,'submission') && Number(a.submission?.score)!==100 && !a.locked_for_user)).slice(0,1);
     if (!targets.length) throw Error('No unlocked pending KC in the R58 diagnostic list');
   }
-  const results = await Promise.all(targets.map(async ({title,index}) => {
+  const {results,stats} = await probePool(targets,async ({title,index}) => {
     const started = performance.now();
     const normalize = name => name.trim().replace(/^KC\s*[-–—]\s*/i,'').toLowerCase();
     const items = assignments.filter(a => /^KC\b/i.test(a.name) && (activeR58 ? a.id === r58Ids[index] : normalize(a.name) === normalize(title)));
@@ -104,7 +105,8 @@ try {
       } finally { if(popup) await popup.close().catch(()=>{}); if(main) await main.close().catch(()=>{}); }
       await new Promise(r=>setTimeout(r,2000+Math.random()*3000));
     }
-  }));
+  });
+  console.log(JSON.stringify({event:'memory',...stats}));
   console.log(JSON.stringify({courseId, batchSeconds:secs(batchStart), elapsedSeconds:secs(start), results}));
   if(results.some(r=>!['loaded','already complete'].includes(r.result))) process.exitCode=1;
 } finally { if(browser) await closeBrowser(browser); await api.dispose(); }
