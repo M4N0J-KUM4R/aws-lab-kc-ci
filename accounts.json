@@ -205,5 +205,14 @@
     "labs_expect": 59,
     "activities_expect": 11,
     "kcs_expect": 91
+  },
+  {
+    "account": "r49_dakshsehrawat2006",
+    "course_id": 4721,
+    "email": "dakshsehrawat2006@gmail.com",
+    "password_secret": "PW_R49_DAKSHSEHRAWAT2006",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
   }
 ]
