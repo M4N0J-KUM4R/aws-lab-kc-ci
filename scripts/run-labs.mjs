@@ -23,7 +23,7 @@
 //   CCET_STATE=... CCET_COURSE_ID=... LAB_CONCURRENCY=3 LAB_KIND=lab \
 //   CCET_TAG=a1 node run-vocab-conc.mjs
 import fs from 'fs';
-import { launch } from './browser.mjs';
+import { launch, closeBrowser } from './browser.mjs';
 import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched } from './lab-status.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -421,7 +421,7 @@ async function runOne(context, verifier, assignment) {
     const confirmed = (s) => isScored(s) || !!(s && s.submitted_at && s.submitted_at !== beforeAt);
 
     popup = await openPopup(canvas);
-    popup.on('response', async (r) => {
+    const listenSubmit = (p) => p.on('response', async (r) => {
       if (/submitAssignmentStep/i.test(r.url())) {
         let b = '';
         try { b = (await r.text()).replace(/\s+/g, ' ').slice(0, 240); } catch { /* */ }
@@ -437,6 +437,7 @@ async function runOne(context, verifier, assignment) {
         log({ event: 'vocareum', id, submit: V.submitOk, msg: V.submitMsg });
       }
     });
+    listenSubmit(popup);
     await sleep(1500);
 
     let scope = scopeOf(popup.url());
@@ -450,18 +451,39 @@ async function runOne(context, verifier, assignment) {
     // that is about to appear and misread a sandbox lab as a doc-lab. Poll for
     // it instead, and correct the decision later if Vocareum answers that the
     // lab must be started before it can be submitted.
-    const hasStart = await (async () => {
+    const waitControls = async () => {
       const deadline = Date.now() + 25000;
       while (Date.now() < deadline) {
+        let start = false;
+        let submit = false;
         for (const f of ownFrames(popup)) {
-          const n = await f.locator('#startawslab').count().catch(() => 0);
-          if (n) return true;
+          start ||= !!(await f.locator('#startawslab, #launchclabsbtn').count().catch(() => 0));
+          submit ||= !!(await f.locator('#btn-submitasn').count().catch(() => 0));
         }
+        if (start || submit) return { start, submit };
         await sleep(2000);
       }
-      return false;
-    })();
-    let docLab = !hasStart;
+      return { start: false, submit: false };
+    };
+    let controls = await waitControls();
+    for (let retry = 0; retry < 2 && !controls.start && !controls.submit; retry++) {
+      const frames = await Promise.all(ownFrames(popup).map(async f => ({
+        url: f.url().split('?')[0],
+        controls: await f.evaluate(() => [...document.querySelectorAll('button, input[type="button"], input[type="submit"], a')]
+          .filter(x => x.getClientRects().length)
+          .map(x => ({ id: x.id || '', label: (x.innerText || x.value || '').trim().slice(0, 50) }))
+          .filter(x => x.id || /start|submit|lab|assignment/i.test(x.label))
+          .slice(0, 15)).catch(() => []),
+      })));
+      log({ event: 'workbench-controls-missing', tag, id, retry: retry + 1, frames });
+      await popup.close().catch(() => {});
+      popup = await openPopup(canvas);
+      listenSubmit(popup);
+      scope = scopeOf(popup.url());
+      controls = await waitControls();
+    }
+    if (!controls.start && !controls.submit) throw Error('workbench controls unavailable after relaunch');
+    let docLab = !controls.start;
     if (docLab) notes.push('doc-lab');
 
     // --- start ---
@@ -492,6 +514,7 @@ async function runOne(context, verifier, assignment) {
       if (st.state === 'session-lost') {
         await popup.close().catch(() => {});
         popup = await openPopup(canvas);
+        listenSubmit(popup);
         scope = scopeOf(popup.url());
         notes.push('relaunch');
         lastState = '';
@@ -561,6 +584,7 @@ async function runOne(context, verifier, assignment) {
             if (st.state === 'session-lost') {
               await popup.close().catch(() => {});
               popup = await openPopup(canvas);
+              listenSubmit(popup);
               scope = scopeOf(popup.url());
               notes.push('relaunch-submit-wait');
               last = '';
@@ -792,5 +816,5 @@ try {
     process.exitCode = 1;
   }
 } finally {
-  await browser.close();
+  await closeBrowser(browser);
 }
