@@ -299,22 +299,28 @@ async function dismissStateModal(popup) {
  */
 async function openPopup(canvas) {
   let lastUrl = '';
+  let launchError = '';
   for (let attempt = 0; attempt < 5; attempt++) {
     await reserveLaunchSlot();
-    const popupPromise = canvas.waitForEvent('popup', { timeout: 90000 });
+    const popupPromise = canvas.waitForEvent('popup', { timeout: 20000 });
     // If the click below fails, this promise is never awaited and would reject
     // later as an unhandled rejection, taking the whole runner down.
     popupPromise.catch(() => {});
     let clicked = false;
-    try {
-      await canvas.frameLocator('iframe[src*="tool_launch"]')
-        .getByRole('button', { name: /^Load .* in a new window$/ }).click({ timeout: 60000 });
-      clicked = true;
-    } catch (e) {
-      lastClickError = String(e).split('\n')[0].slice(0, 160);
+    for (const selector of ['iframe[src*="tool_launch"]', 'iframe[data-testid="lti-external-tool"]']) {
+      try {
+        const button = canvas.frameLocator(selector)
+          .getByRole('button', { name: /^Load .* in a new window$/ });
+        await button.click({ timeout: 12000, noWaitAfter: true });
+        clicked = true;
+        break;
+      } catch (e) {
+        launchError = `${selector}: ${String(e).split('\n')[0].slice(0, 120)}`;
+      }
     }
-    if (!clicked) { await sleep(3000); continue; }
-    const popup = await popupPromise;
+    if (!clicked) { await sleep(1000 + attempt * 1000); continue; }
+    const popup = await popupPromise.catch(() => null);
+    if (!popup) { launchError = 'launch button clicked but no popup opened'; continue; }
     popup.on('dialog', async (d) => { await d.accept().catch(() => {}); });
     // A first-time learner may be redirected to Vocareum Terms of Use. The
     // workbench shell can have an empty body, so inspect navigation rather
@@ -347,7 +353,7 @@ async function openPopup(canvas) {
     await popup.close().catch(() => {});
     await sleep(3000 + attempt * 4000);
   }
-  throw Error(`popup never reached the workbench; last URL ${lastUrl.slice(0, 180)}`);
+  throw Error(`popup never reached the workbench; ${lastUrl ? `last URL ${lastUrl.slice(0, 180)}` : `launch failure ${launchError}`}`);
 }
 
 // All workers share one browser context and therefore one Vocareum cookie.
