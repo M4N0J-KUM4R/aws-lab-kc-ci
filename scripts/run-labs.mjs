@@ -24,7 +24,7 @@
 //   CCET_TAG=a1 node run-vocab-conc.mjs
 import fs from 'fs';
 import { launch, closeBrowser } from './browser.mjs';
-import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched } from './lab-status.mjs';
+import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched, provisioningTracker } from './lab-status.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const env = process.env;
@@ -543,6 +543,7 @@ async function runOne(context, verifier, assignment) {
     let ready = docLab;
     let lastState = '';
     let lastKick = 0;
+    const provisioning = provisioningTracker();
     while (!docLab && Date.now() - begin < readyTimeout) {
       st = await labState(popup, scope);
       if (st.state !== lastState) {
@@ -550,10 +551,8 @@ async function runOne(context, verifier, assignment) {
         lastState = st.state;
       }
       if (st.state === 'ready') { ready = true; break; }
-      // CREATE_FAILED is a terminal provisioning failure, not a slow start.
-      // Retrying Start in the same broken sandbox held the test account for
-      // the full 15-minute deadline. Let the independent repair run retry it.
-      if (st.state === 'failed') throw Error(`sandbox provisioning failed: ${st.raw.slice(0, 120)}`);
+      if (provisioning.observe(st)) throw Error(
+        `sandbox provisioning failed after ${provisioning.failedCycles} cycle(s): ${st.raw.slice(0, 120)}`);
       if (st.state === 'session-lost') {
         await closePage(popup);
         popup = await openPopup(canvas);
