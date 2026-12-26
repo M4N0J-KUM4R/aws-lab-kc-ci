@@ -687,7 +687,7 @@ async function runOne(context, verifier, assignment) {
     // Vocareum's success response proves the submit action landed there.
     // Canvas passback can be reconciled in bulk after workers finish, so do
     // not occupy a worker for a full minute just for delayed grade sync.
-    const confirmDeadline = Date.now() + (vocabOk ? Math.min(canvasWaitMs, 12000) : canvasWaitMs);
+    const confirmDeadline = Date.now() + (V.submitOk === true ? Math.min(canvasWaitMs, 12000) : canvasWaitMs);
     while (Date.now() < confirmDeadline) {
       sub = await submission(context, id).catch(() => null);
       if (confirmed(sub)) break;
