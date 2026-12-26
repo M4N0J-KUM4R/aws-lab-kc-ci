@@ -6,6 +6,13 @@ on:
         description: Account ID from accounts.json
         required: true
         type: string
+      scope:
+        description: Course to diagnose (launch only)
+        type: choice
+        default: trainer
+        options:
+          - trainer
+          - r58-active
 permissions:
   contents: read
 jobs:
@@ -30,7 +37,9 @@ jobs:
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
           CCET_STATE: ${{ runner.temp }}/state.json
         run: node scripts/login.mjs
-      - name: Check trainer course and time launches (no submissions)
+      - name: Time KC launches (no submissions)
         env:
+          ACCOUNT_ID: ${{ inputs.account }}
+          LAUNCH_SCOPE: ${{ inputs.scope }}
           CCET_STATE: ${{ runner.temp }}/state.json
         run: node scripts/trainer-launch-check.mjs

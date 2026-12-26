@@ -29,14 +29,17 @@ async function pages(path) {
 let browser;
 try {
   const courses = await pages('/api/v1/users/self/courses?per_page=100&enrollment_state=active');
+  const activeR58 = process.env.LAUNCH_SCOPE === 'r58-active';
+  if (activeR58 && process.env.ACCOUNT_ID !== 'r58_sameerparihar2005') throw Error('R58 only');
   const candidates = courses.filter(c => {
+    if (activeR58) return String(c.id) === '4723';
     const name = [c.name, c.course_code].join(' ').replace(/[_-]/g,' ');
     return /\b(?:trainer|instructor)\b/i.test(name) && /\b(?:test|sandbox|practice)\b/i.test(name);
   });
-  console.log(JSON.stringify({activeCourses:courses.length, labeledTrainerTestCourses:candidates.length}));
-  if (candidates.length !== 1) throw Error('No unique labeled trainer test course; no items launched');
+  console.log(JSON.stringify({activeCourses:courses.length, matchedCourses:candidates.length}));
+  if (candidates.length !== 1) throw Error('No unique matching active course; no items launched');
   const courseId = candidates[0].id;
-  const assignments = await pages('/api/v1/courses/'+courseId+'/assignments?per_page=100');
+  const assignments = await pages('/api/v1/courses/'+courseId+'/assignments?per_page=100&include[]=submission');
   browser = await launch();
   const ctx = await browser.newContext({storageState:state});
   const batchStart = performance.now();
@@ -44,6 +47,8 @@ try {
     const started = performance.now();
     const normalize = name => name.trim().replace(/^KC\s*[-–—]\s*/i,'').toLowerCase();
     const items = assignments.filter(a => /^KC\b/i.test(a.name) && normalize(a.name) === normalize(title));
+    if (activeR58 && items.length===1 && !Object.hasOwn(items[0],'submission')) return {title,result:'submission status unavailable',attempts:0};
+    if (activeR58 && items.length===1 && Number(items[0].submission?.score)===100) return {title,result:'already complete',attempts:0};
     if (items.length !== 1 || items[0].locked_for_user) return {title,result:items.length !== 1?'not uniquely present':'locked',attempts:0,seconds:secs(started)};
     let firstError;
     for(let attempt=1;attempt<=2;attempt++){
@@ -76,5 +81,5 @@ try {
     }
   }));
   console.log(JSON.stringify({courseId, batchSeconds:secs(batchStart), elapsedSeconds:secs(start), results}));
-  if(results.some(r=>r.result!=='loaded')) process.exitCode=1;
+  if(results.some(r=>!['loaded','already complete'].includes(r.result))) process.exitCode=1;
 } finally { if(browser) await closeBrowser(browser); await api.dispose(); }
