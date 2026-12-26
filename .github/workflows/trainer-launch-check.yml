@@ -1,0 +1,36 @@
+name: AWS re/Start - trainer launch diagnostic
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Account ID from accounts.json
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  launch-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund && npm test
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - run: bash scripts/install-blood-browser.sh
+      - name: Log in
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          CCET_STATE: ${{ runner.temp }}/state.json
+        run: node scripts/login.mjs
+      - name: Check trainer course and time launches (no submissions)
+        env:
+          CCET_STATE: ${{ runner.temp }}/state.json
+        run: node scripts/trainer-launch-check.mjs

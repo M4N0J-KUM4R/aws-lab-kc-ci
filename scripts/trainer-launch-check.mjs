@@ -1,0 +1,80 @@
+// Launch-only diagnostic. No answer key, assessment interaction, or submissions.
+import { performance } from 'node:perf_hooks';
+import { request } from 'playwright-core';
+import { launch, closeBrowser } from './browser.mjs';
+import { retryFailedLaunch } from './kc-retry.mjs';
+
+const titles = ['Introduction to Programming', 'An Introduction to Linux', 'Linux Command Line',
+  'Users and Groups', 'Editing Files', 'Working with the File System', 'Working with Files',
+  'Managing File Permissions', 'Working with Commands', 'Managing Processes', 'Managing Services',
+  'The Bash Shell', 'Bash Shell Scripts', 'Software Management', 'Managing Log Files'];
+const origin = 'https://awsrestart.instructure.com';
+const state = process.env.CCET_STATE;
+const start = performance.now();
+const secs = t => +((performance.now() - t) / 1000).toFixed(1);
+const api = await request.newContext({storageState: state});
+async function pages(path) {
+  const rows = [], seen = new Set();
+  let url = new URL(path, origin).href;
+  while (url) {
+    if (new URL(url).origin !== origin || seen.has(url)) throw Error('Unexpected pagination');
+    seen.add(url);
+    const r = await api.get(url, {maxRedirects: 0, timeout: 30000});
+    if (!r.ok()) throw Error('Canvas course lookup: HTTP ' + r.status());
+    rows.push(...await r.json());
+    url = ((r.headers().link || '').match(/<([^>]+)>;\s*rel="next"/) || [])[1];
+  }
+  return rows;
+}
+let browser;
+try {
+  const courses = await pages('/api/v1/users/self/courses?per_page=100&enrollment_state=active');
+  const candidates = courses.filter(c => {
+    const name = [c.name, c.course_code].join(' ').replace(/[_-]/g,' ');
+    return /\b(?:trainer|instructor)\b/i.test(name) && /\b(?:test|sandbox|practice)\b/i.test(name);
+  });
+  console.log(JSON.stringify({activeCourses:courses.length, labeledTrainerTestCourses:candidates.length}));
+  if (candidates.length !== 1) throw Error('No unique labeled trainer test course; no items launched');
+  const courseId = candidates[0].id;
+  const assignments = await pages('/api/v1/courses/'+courseId+'/assignments?per_page=100');
+  browser = await launch();
+  const ctx = await browser.newContext({storageState:state});
+  const batchStart = performance.now();
+  const results = await Promise.all(titles.map(async title => {
+    const started = performance.now();
+    const normalize = name => name.trim().replace(/^KC\s*[-–—]\s*/i,'').toLowerCase();
+    const items = assignments.filter(a => /^KC\b/i.test(a.name) && normalize(a.name) === normalize(title));
+    if (items.length !== 1 || items[0].locked_for_user) return {title,result:items.length !== 1?'not uniquely present':'locked',attempts:0,seconds:secs(started)};
+    let firstError;
+    for(let attempt=1;attempt<=2;attempt++){
+      let main, popup;
+      try {
+        main = await ctx.newPage();
+        await main.goto(origin+'/courses/'+courseId+'/assignments/'+items[0].id,{waitUntil:'domcontentloaded',timeout:30000});
+        const btn = main.locator('[data-testid="lti-external-tool"]').contentFrame().getByRole('button',{name:/^Load .* in a new window$/i});
+        [popup] = await Promise.all([
+          main.waitForEvent('popup',{timeout:30000}).catch(()=>{throw Error('LTI popup did not open')}),
+          btn.click({timeout:15000})
+        ]);
+        const until = performance.now()+40000;
+        while(performance.now()<until){
+          if(popup.isClosed()) throw Error('popup closed');
+          if(/\/(?:login|signin)(?:\/|$)/i.test(new URL(popup.url()).pathname)) throw Error('sign-in required');
+          const frame=popup.frames().find(f=>/^ScormContent$/i.test(f.name()) && /^https?:/i.test(f.url()));
+          if(frame && await frame.locator('body').isVisible().catch(()=>false))
+            return {title,result:'loaded',attempts:attempt,firstError,seconds:secs(started)};
+          await new Promise(r=>setTimeout(r,250));
+        }
+        throw Error('SCORM content did not load');
+      } catch(e) {
+        const known=['SCORM content did not load','LTI popup did not open','sign-in required','popup closed'];
+        const reason=known.includes(e.message)?e.message:e.name==='TimeoutError'?'launch control timed out':'launch navigation failed';
+        if(!firstError) firstError=reason;
+        if(!retryFailedLaunch([{error:reason}],attempt,2)) return {title,result:reason,firstError,attempts:attempt,seconds:secs(started)};
+      } finally { if(popup) await popup.close().catch(()=>{}); if(main) await main.close().catch(()=>{}); }
+      await new Promise(r=>setTimeout(r,2000+Math.random()*3000));
+    }
+  }));
+  console.log(JSON.stringify({courseId, batchSeconds:secs(batchStart), elapsedSeconds:secs(start), results}));
+  if(results.some(r=>r.result!=='loaded')) process.exitCode=1;
+} finally { if(browser) await closeBrowser(browser); await api.dispose(); }
