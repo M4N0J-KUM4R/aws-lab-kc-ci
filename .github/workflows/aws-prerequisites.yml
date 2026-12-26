@@ -1,0 +1,60 @@
+name: AWS re/Start - unlock launch module
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Account ID from accounts.json
+        required: true
+        type: string
+      authorize_privacy_defaults:
+        description: Authorize Prefer Not to Answer, N/A, 0-2 years, and Not at all familiar for this learner
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  unlock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: restart-intake-${{ inputs.account }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Locate Chrome
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Complete authorized intake and views
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_SURVEY_DEFAULTS: ${{ inputs.authorize_privacy_defaults && '1' || '0' }}
+          HEADFUL: '1'
+        run: |
+          if [ "$CCET_SURVEY_DEFAULTS" != '1' ]; then
+            echo '::error::Explicit authorization for survey defaults is required.'
+            exit 1
+          fi
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/complete-prerequisites.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
