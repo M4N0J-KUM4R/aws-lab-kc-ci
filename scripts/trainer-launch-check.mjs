@@ -8,6 +8,8 @@ const titles = ['Introduction to Programming', 'An Introduction to Linux', 'Linu
   'Users and Groups', 'Editing Files', 'Working with the File System', 'Working with Files',
   'Managing File Permissions', 'Working with Commands', 'Managing Processes', 'Managing Services',
   'The Bash Shell', 'Bash Shell Scripts', 'Software Management', 'Managing Log Files'];
+// Same order as titles; from the R58 Canvas verification, course 4723 only.
+const r58Ids = [676299,676232,676306,676368,676271,676380,676377,676308,676375,676313,676316,676361,676241,676349,676311];
 const origin = 'https://awsrestart.instructure.com';
 const state = process.env.CCET_STATE;
 const start = performance.now();
@@ -43,14 +45,14 @@ try {
   browser = await launch();
   const ctx = await browser.newContext({storageState:state});
   const batchStart = performance.now();
-  const results = await Promise.all(titles.map(async title => {
+  const results = await Promise.all(titles.map(async (title,index) => {
     const started = performance.now();
     const normalize = name => name.trim().replace(/^KC\s*[-–—]\s*/i,'').toLowerCase();
-    const items = assignments.filter(a => /^KC\b/i.test(a.name) && normalize(a.name) === normalize(title));
+    const items = assignments.filter(a => /^KC\b/i.test(a.name) && (activeR58 ? a.id === r58Ids[index] : normalize(a.name) === normalize(title)));
     if (activeR58 && items.length===1 && !Object.hasOwn(items[0],'submission')) return {title,result:'submission status unavailable',attempts:0};
     if (activeR58 && items.length===1 && Number(items[0].submission?.score)===100) return {title,result:'already complete',attempts:0};
     if (items.length !== 1 || items[0].locked_for_user) return {title,result:items.length !== 1?'not uniquely present':'locked',attempts:0,seconds:secs(started)};
-    let firstError;
+    let firstError, observed;
     for(let attempt=1;attempt<=2;attempt++){
       let main, popup;
       try {
@@ -70,12 +72,14 @@ try {
             return {title,result:'loaded',attempts:attempt,firstError,seconds:secs(started)};
           await new Promise(r=>setTimeout(r,250));
         }
+        const frames = popup.frames();
+        observed = {frameCount:frames.length, namedContent:frames.some(f=>/^ScormContent$/i.test(f.name())), blankPopup:popup.url()==='about:blank'};
         throw Error('SCORM content did not load');
       } catch(e) {
         const known=['SCORM content did not load','LTI popup did not open','sign-in required','popup closed'];
         const reason=known.includes(e.message)?e.message:e.name==='TimeoutError'?'launch control timed out':'launch navigation failed';
         if(!firstError) firstError=reason;
-        if(!retryFailedLaunch([{error:reason}],attempt,2)) return {title,result:reason,firstError,attempts:attempt,seconds:secs(started)};
+        if(!retryFailedLaunch([{error:reason}],attempt,2)) return {title,result:reason,firstError,observed,attempts:attempt,seconds:secs(started)};
       } finally { if(popup) await popup.close().catch(()=>{}); if(main) await main.close().catch(()=>{}); }
       await new Promise(r=>setTimeout(r,2000+Math.random()*3000));
     }
