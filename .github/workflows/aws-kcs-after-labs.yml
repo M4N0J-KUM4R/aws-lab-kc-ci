@@ -1,0 +1,37 @@
+name: AWS re/Start - resume KCs after labs
+
+on:
+  workflow_run:
+    workflows: ["AWS re/Start - labs and activities shared session"]
+    types: [completed]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  dispatch-kcs:
+    if: ${{ github.event.workflow_run.conclusion != 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resume per-KC jobs for this lab account
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          artifact=$(gh api "repos/$REPO/actions/runs/$SOURCE_RUN/artifacts?per_page=100" \
+            --jq ".artifacts[].name | select(startswith(\"labs-\") and endswith(\"-$SOURCE_RUN\"))" | head -n 1)
+          if [ -z "$artifact" ]; then
+            echo '::error::Lab account artifact not found; cannot safely select KC account'
+            exit 1
+          fi
+          account="${artifact#labs-}"
+          account="${account%-$SOURCE_RUN}"
+          ACCOUNT_ID="$account" node scripts/ci-account.mjs > /dev/null
+          echo "Dispatching remaining KCs for $account after lab run $SOURCE_RUN"
+          gh workflow run aws-kc-per-job.yml -R "$REPO" --ref main \
+            -f "account=$account" -f parallel=30
