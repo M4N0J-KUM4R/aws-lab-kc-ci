@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { isSubmitted, isScored, needsLabWork, unscoredTouched } from '../scripts/lab-status.mjs';
+import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched } from '../scripts/lab-status.mjs';
 
 test('a submitted but ungraded lab remains pending and missing', () => {
   const s = { workflow_state: 'submitted', submitted_at: '2026-12-26T10:00:00Z', score: null };
@@ -19,4 +19,10 @@ test('a scored lab is skipped by the repair pass', () => {
 test('a zero-score or never-submitted lab remains pending', () => {
   assert.equal(needsLabWork({ workflow_state: 'graded', score: 0 }), true);
   assert.equal(needsLabWork(null), true);
+});
+
+test('a sandbox needs both live credentials and ready provisioning before submit', () => {
+  assert.equal(isReadyToSubmit({ state: 'starting', live: true }), false);
+  assert.equal(isReadyToSubmit({ state: 'ready', live: false }), false);
+  assert.equal(isReadyToSubmit({ state: 'ready', live: true }), true);
 });

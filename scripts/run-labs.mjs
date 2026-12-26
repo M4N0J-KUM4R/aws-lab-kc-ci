@@ -24,7 +24,7 @@
 //   CCET_TAG=a1 node run-vocab-conc.mjs
 import fs from 'fs';
 import { launch } from './browser.mjs';
-import { isSubmitted, isScored, needsLabWork, unscoredTouched } from './lab-status.mjs';
+import { isSubmitted, isScored, isReadyToSubmit, needsLabWork, unscoredTouched } from './lab-status.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const env = process.env;
@@ -540,7 +540,30 @@ async function runOne(context, verifier, assignment) {
       if (V.submitOk) break;
       if (/still loading|not started/i.test(V.submitMsg || '')) {
         notes.push(`retry:${V.submitMsg.slice(0, 40)}`);
-        await sleep(20000);
+        if (!docLab) {
+          // Cloud credentials can appear before the sandbox is provisioned.
+          // Never burn the remaining submit attempts while Vocareum still
+          // explicitly reports Loading.
+          const dl = Date.now() + readyTimeout;
+          let last = '';
+          while (Date.now() < dl) {
+            st = await labState(popup, scope);
+            if (st.state !== last) {
+              log({ event: 'submit-wait', tag, name, state: st.state });
+              last = st.state;
+            }
+            if (isReadyToSubmit(st)) break;
+            if (st.state === 'session-lost') {
+              await popup.close().catch(() => {});
+              popup = await openPopup(canvas);
+              scope = scopeOf(popup.url());
+              notes.push('relaunch-submit-wait');
+              last = '';
+            }
+            await sleep(5000);
+          }
+          if (!isReadyToSubmit(st)) throw Error('lab stayed loading after start');
+        } else await sleep(20000);
         continue;
       }
       // The lab has a sandbox but was never started (or the sandbox ended).
@@ -560,12 +583,13 @@ async function runOne(context, verifier, assignment) {
         const startedAt = Date.now();
         while (Date.now() < dl) {
           st = await labState(popup, scope);
-          if (st.live) { notes.push('session-live'); break; }
+          if (isReadyToSubmit(st)) { notes.push('session-ready-live'); break; }
           // Some labs have no Cloud Access box at all; after a few minutes an
           // environment that is merely "ready" is the best signal available.
           if (st.state === 'ready' && Date.now() - startedAt > 180000) { notes.push('session-ready-only'); break; }
           await sleep(5000);
         }
+        if (st.state !== 'ready') throw Error('lab stayed loading after start');
         continue;
       }
       // Unknown answer: let Canvas be the judge before retrying.
