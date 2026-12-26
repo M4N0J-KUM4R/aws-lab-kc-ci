@@ -46,10 +46,16 @@ async (page) => {
        await btn(frame,/^no$/i).first().click({force:true,timeout:15000}).catch(()=>{});
        for(let i=0;i<40;i++){title=await titleOf(frame);if(!/resume/i.test(title))break;await popup.waitForTimeout(500)}
      }
-     if(/title|slide/i.test(title)||await btn(frame,/^start$/i).first().isVisible().catch(()=>false)){
-       await btn(frame,/^start$/i).first().click({force:true,timeout:15000}).catch(()=>{});
-       await popup.waitForTimeout(1500);
-     }
+     // The assessment starts on a title slide with a Start button; it can
+     // still be rendering, so wait for it instead of clicking blind.
+     const startIfVisible = async () => {
+       const start=btn(frame,/^start$/i).first();
+       if(!await start.isVisible().catch(()=>false)) return false;
+       await start.click({force:true,timeout:10000}).catch(()=>{});
+       await popup.waitForTimeout(2000);
+       return true;
+     };
+     for(let i=0;i<10;i++){ if(await startIfVisible()) break; title=await titleOf(frame); if(!/title/i.test(title)) break; await popup.waitForTimeout(700); }
      const completed=[];
      for(let i=0;i<data.questions.length;i++){
        let question;
@@ -61,6 +67,8 @@ async (page) => {
          const body=await frame.locator('body').innerText().catch(()=>'');
          for(const [k,q] of qmap) if(body.includes(q.question)){question=q;break}
          if(question)break;
+         // stuck on the title slide: press Start again
+         if(j%8===7&&/title/i.test(title)) await startIfVisible();
          await popup.waitForTimeout(250);
        }
        if(!question)throw Error('Question not found: '+title);
