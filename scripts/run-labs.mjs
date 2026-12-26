@@ -324,7 +324,9 @@ async function openPopup(canvas) {
           await popup.close().catch(() => {});
           throw Error('Vocareum Terms of Use requires LAB_AGREE_TERMS=1');
         }
-        const agree = popup.getByRole('button', { name: /^I Agree$/i }).first();
+        // Vocareum's button is visible in the DOM but omitted from the
+        // accessibility tree for some learners; getByRole() returns zero.
+        const agree = popup.locator('button').filter({ hasText: /^I Agree$/i }).first();
         if (await agree.isVisible().catch(() => false)) {
           await agree.click({ timeout: 15000 });
           log({ event: 'vocareum-terms-accepted', tag });
