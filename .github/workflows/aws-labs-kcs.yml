@@ -130,6 +130,7 @@ jobs:
       - name: Labs
         env:
           LAB_CONCURRENCY: '32'
+          LAB_LAUNCH_SPACING_MS: '2000'
           LAB_KIND: lab
           LAB_LIMIT: '0'
           LAB_READY_TIMEOUT: '900000'
@@ -142,6 +143,7 @@ jobs:
       - name: Labs without a score yet
         env:
           LAB_CONCURRENCY: '16'
+          LAB_LAUNCH_SPACING_MS: '2000'
           LAB_KIND: lab
           LAB_LIMIT: '0'
           LAB_FORCE_RESUBMIT: '1'
