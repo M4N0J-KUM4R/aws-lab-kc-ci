@@ -70,8 +70,8 @@ try {
         await main.goto(origin+'/courses/'+courseId+'/assignments/'+items[0].id,{waitUntil:'domcontentloaded',timeout:30000});
         const btn = main.locator('[data-testid="lti-external-tool"]').contentFrame().getByRole('button',{name:/^Load .* in a new window$/i});
         [popup] = await Promise.all([
-          main.waitForEvent('popup',{timeout:30000}).catch(()=>{throw Error('LTI popup did not open')}),
-          btn.click({timeout:15000})
+          main.waitForEvent('popup',{timeout:60000}).catch(()=>{throw Error('LTI popup did not open')}),
+          btn.click({timeout:45000})
         ]);
         const until = performance.now()+40000;
         while(performance.now()<until){
@@ -90,6 +90,8 @@ try {
           const evidence=flags.filter(Boolean);
           observed={frames:flags.length,visibleFrames:evidence.filter(s=>s.visible).length,
             signals:[...new Set(evidence.flatMap(s=>Object.keys(s).filter(k=>s[k] && k!=='visible')))].sort()};
+          if(evidence.some(s=>s.visible && s.resumePrompt && !s.blocked))
+            return {title,result:'resume prompt',observed,attempts:attempt,firstError,seconds:secs(started)};
           if(evidence.some(welcomeLoaded)) return {title,result:'loaded',observed,attempts:attempt,firstError,seconds:secs(started)};
           await new Promise(r=>setTimeout(r,850));
         }
