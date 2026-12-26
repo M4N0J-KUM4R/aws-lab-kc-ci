@@ -31,10 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     outputs:
-      email: ${{ steps.account.outputs.email }}
-      course_id: ${{ steps.account.outputs.course_id }}
-      password_secret: ${{ steps.account.outputs.password_secret }}
-      kcs_expect: ${{ steps.account.outputs.kcs_expect }}
       kc_pending: ${{ steps.kcs.outputs.kc_pending }}
       kc_matrix: ${{ steps.kcs.outputs.kc_matrix }}
     steps:
@@ -89,8 +85,6 @@ jobs:
       group: restart-kc-${{ inputs.account }}-${{ matrix.batch }}
       cancel-in-progress: true
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       KC_ASSIGNMENT_IDS: ${{ matrix.assignment_ids }}
       KC_LIMIT: '0'
@@ -117,10 +111,14 @@ jobs:
           fi
       - name: Log into Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Complete assigned KC
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
           set -o pipefail
@@ -141,10 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      KCS_EXPECT: ${{ needs.plan.outputs.kcs_expect }}
       VERIFY_KIND: kcs
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
     steps:
@@ -168,11 +163,16 @@ jobs:
           fi
       - name: Log into Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify KCs against Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          KCS_EXPECT: ${{ steps.account.outputs.kcs_expect }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log

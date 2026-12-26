@@ -31,12 +31,6 @@ env:
 jobs:
   plan:
     runs-on: ubuntu-latest
-    outputs:
-      email: ${{ steps.account.outputs.email }}
-      course_id: ${{ steps.account.outputs.course_id }}
-      password_secret: ${{ steps.account.outputs.password_secret }}
-      labs_expect: ${{ steps.account.outputs.labs_expect }}
-      activities_expect: ${{ steps.account.outputs.activities_expect }}
     steps:
       - uses: actions/checkout@v7
       - id: account
@@ -57,8 +51,6 @@ jobs:
       group: restart-labs-${{ inputs.account }}
       cancel-in-progress: false
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LAB_CONCURRENCY: ${{ inputs.parallel }}
       LAB_KIND: both
@@ -94,13 +86,21 @@ jobs:
           fi
       - name: Log into Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Check course prerequisites
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
       - name: Start, submit, and exit labs and activities
         id: primary
         continue-on-error: true
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
@@ -123,8 +123,6 @@ jobs:
       group: restart-labs-${{ inputs.account }}
       cancel-in-progress: false
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LAB_CONCURRENCY: '4'
       LAB_KIND: both
@@ -155,10 +153,14 @@ jobs:
           fi
       - name: Log into Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Retry only unscored labs and activities
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
           set -o pipefail
@@ -177,11 +179,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      LABS_EXPECT: ${{ needs.plan.outputs.labs_expect }}
-      ACTS_EXPECT: ${{ needs.plan.outputs.activities_expect }}
       VERIFY_KIND: lab-activities
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
     steps:
@@ -205,11 +203,17 @@ jobs:
           fi
       - name: Log into Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify labs and activities against Canvas
         env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          LABS_EXPECT: ${{ steps.account.outputs.labs_expect }}
+          ACTS_EXPECT: ${{ steps.account.outputs.activities_expect }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log

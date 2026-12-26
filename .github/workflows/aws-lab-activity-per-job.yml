@@ -31,11 +31,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 340
     outputs:
-      email: ${{ steps.account.outputs.email }}
-      course_id: ${{ steps.account.outputs.course_id }}
-      password_secret: ${{ steps.account.outputs.password_secret }}
-      labs_expect: ${{ steps.account.outputs.labs_expect }}
-      activities_expect: ${{ steps.account.outputs.activities_expect }}
       lab_activity_pending: ${{ steps.items.outputs.lab_activity_pending }}
       lab_activity_matrix: ${{ steps.items.outputs.lab_activity_matrix }}
     steps:
@@ -98,9 +93,6 @@ jobs:
       group: restart-item-${{ inputs.account }}-${{ matrix.assignment_id }}
       cancel-in-progress: true
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
       LAB_ASSIGNMENT_ID: ${{ matrix.assignment_id }}
       LAB_KIND: ${{ matrix.kind }}
@@ -116,6 +108,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -125,8 +121,16 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
       - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Start, submit, and exit assigned item
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee item.log
@@ -144,12 +148,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      CCET_EMAIL: ${{ needs.plan.outputs.email }}
-      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
-      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
       CCET_STATE: ${{ github.workspace }}/state.json
-      LABS_EXPECT: ${{ needs.plan.outputs.labs_expect }}
-      ACTS_EXPECT: ${{ needs.plan.outputs.activities_expect }}
       VERIFY_KIND: lab-activities
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
     steps:
@@ -159,6 +158,10 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
+      - id: account
+        env:
+          ACCOUNT_ID: ${{ inputs.account }}
+        run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
       - name: Set up Chrome and Xvfb
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
@@ -168,8 +171,18 @@ jobs:
             sudo apt-get update -qq && sudo apt-get install -y xvfb
           fi
       - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify labs and activities against Canvas
+        env:
+          CCET_EMAIL: ${{ steps.account.outputs.email }}
+          CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
+          CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
+          LABS_EXPECT: ${{ steps.account.outputs.labs_expect }}
+          ACTS_EXPECT: ${{ steps.account.outputs.activities_expect }}
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
