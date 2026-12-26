@@ -44,22 +44,22 @@ try {
   }
 
   // Canvas is the truth: count the KCs that are actually at 100 now.
-  const summary = await page.evaluate(async (cid) => {
-    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`, out = [];
-    while (url) {
-      const r = await fetch(url, { credentials: 'include' });
-      if (!r.ok) throw Error('Canvas ' + r.status);
-      out.push(...(await r.json()));
-      url = (r.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
-    }
-    const kcs = out.filter((a) => /^KC\b/.test(a.name || ''));
-    return {
-      kcTotal: kcs.length,
-      kcAt100: kcs.filter((a) => a.submission?.score === 100).length,
-      kcPending: kcs.filter((a) => a.submission?.score !== 100)
-        .map((a) => `${a.id}:${a.name}`),
-    };
-  }, Number(courseId));
+  const origin = 'https://awsrestart.instructure.com';
+  let nextUrl = `${origin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`;
+  const allAssignments = [];
+  while (nextUrl) {
+    const r = await ctx.request.get(nextUrl, { timeout: 30000 });
+    if (!r.ok()) throw Error('Canvas ' + r.status());
+    allAssignments.push(...(await r.json()));
+    nextUrl = ((r.headers()['link'] || '').match(/<([^>]+)>; rel="next"/) || [])[1];
+  }
+  const kcs = allAssignments.filter((a) => /^KC\b/.test(a.name || ''));
+  const summary = {
+    kcTotal: kcs.length,
+    kcAt100: kcs.filter((a) => a.submission?.score === 100).length,
+    kcPending: kcs.filter((a) => a.submission?.score !== 100)
+      .map((a) => `${a.id}:${a.name}`),
+  };
   console.log(JSON.stringify({ event: 'kc-final', ...summary }));
   fs.writeFileSync(env.KC_REPORT || 'kc-report.json', JSON.stringify({ ...summary, results: all }, null, 1));
   const targetId = Number(env.KC_ASSIGNMENT_ID || 0);

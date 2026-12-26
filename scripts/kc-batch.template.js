@@ -7,8 +7,17 @@ async (page) => {
  // shells use ("KC - AWS Architecture" vs "KC – AWS Architecture").
  const normalize = s => String(s||'').normalize('NFKC').replace(/[\u200B-\u200D]/g,'').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/\s+/g,' ').trim().toLowerCase();
  const byName = new Map(DATA.map(d=>[normalize(d.name),d]));
+ const canvasOrigin='https://awsrestart.instructure.com';
+ const canvasCtx=page.context();
  async function getAll() {
-   return await main.evaluate(async cid => {let url=`/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`,a=[];while(url){let r=await fetch(url,{credentials:'include'});if(!r.ok)throw Error('Canvas '+r.status);a.push(...await r.json());let m=(r.headers.get('Link')||'').match(/<([^>]+)>; rel="next"/);url=m?.[1]}return a},courseId);
+   let url=`${canvasOrigin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`,a=[];
+   while(url){
+     const r=await canvasCtx.request.get(url,{timeout:30000});
+     if(!r.ok())throw Error('Canvas '+r.status());
+     a.push(...await r.json());
+     url=((r.headers()['link']||'').match(/<([^>]+)>; rel="next"/)||[])[1];
+   }
+   return a;
  }
  const targetId=Number(process.env.KC_ASSIGNMENT_ID||0);
  const pending=(await getAll()).filter(a=>a.name.startsWith('KC ')&&a.submission?.score!==100&&(!targetId||a.id===targetId)).slice(0,LIMIT>0?LIMIT:undefined);
@@ -129,7 +138,8 @@ async (page) => {
      for(let i=0;i<60;i++){let t=await frame.locator('body').innerText().catch(()=>'');if(t.includes('Knowledge check results')){score=t.match(/Your score:\s*(\d+)%/)?.[1]||'';break}await popup.waitForTimeout(300)}
      let submitted=null;
      for(let i=0;i<60;i++){
-       let a=await main.evaluate(async x=>await(await fetch(`/api/v1/courses/${x.course}/assignments/${x.id}?include[]=submission`,{credentials:'include'})).json(),{course:courseId,id:assignment.id});
+       const sr=await canvasCtx.request.get(`${canvasOrigin}/api/v1/courses/${courseId}/assignments/${assignment.id}?include[]=submission`,{timeout:30000});
+       let a=await sr.json();
        submitted=a.submission?.score;
        if(submitted===100)break;
        await main.waitForTimeout(500);

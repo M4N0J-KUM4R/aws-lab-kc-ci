@@ -10,14 +10,14 @@ try {
   const page = await context.newPage();
   await page.goto(`https://awsrestart.instructure.com/courses/${course}/modules`,
     { waitUntil: 'domcontentloaded', timeout: 60000 });
-  const locked = await page.evaluate(async (id) => {
-    const r = await fetch(`/api/v1/courses/${id}/modules?per_page=100`, { credentials: 'include' });
-    if (!r.ok) throw Error(`Modules HTTP ${r.status}`);
-    const modules = await r.json();
-    const launch = modules.find((m) => /AWS re\/Start Launch/i.test(m.name || ''));
-    return launch && launch.state !== 'completed'
-      ? { name: launch.name, state: launch.state || 'not completed' } : null;
-  }, course);
+  const r = await context.request.get(
+    `https://awsrestart.instructure.com/api/v1/courses/${course}/modules?per_page=100`,
+    { timeout: 30000 });
+  if (!r.ok()) throw Error(`Modules HTTP ${r.status()}`);
+  const modules = await r.json();
+  const launchModule = (modules || []).find((m) => /AWS re\/Start Launch/i.test(m.name || ''));
+  const locked = launchModule && launchModule.state !== 'completed'
+    ? { name: launchModule.name, state: launchModule.state || 'not completed' } : null;
   console.log(JSON.stringify({ event: 'prerequisite-check', course, locked }));
   if (locked) throw Error(`PREREQUISITES_LOCKED: ${locked.name} is ${locked.state}`);
 } finally {

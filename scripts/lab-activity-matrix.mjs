@@ -15,24 +15,23 @@ try {
   const page = await context.newPage();
   await page.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
     { waitUntil: 'domcontentloaded', timeout: 60000 });
-  const assignments = await page.evaluate(async cid => {
-    let url = `/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`;
-    const all = [];
-    while (url) {
-      const response = await fetch(url, { credentials: 'include' });
-      if (!response.ok) throw Error(`Canvas assignments HTTP ${response.status}`);
-      all.push(...await response.json());
-      url = (response.headers.get('Link') || '').match(/<([^>]+)>; rel="next"/)?.[1];
-    }
-    return all.map(a => ({
-      id: a.id,
-      name: a.name,
-      tool: a.external_tool_tag_attributes?.url || '',
-      score: a.submission?.score,
-      at: a.submission?.submitted_at,
-      state: a.submission?.workflow_state,
-    }));
-  }, courseId);
+  const origin = 'https://awsrestart.instructure.com';
+  let url = `${origin}/api/v1/courses/${courseId}/assignments?per_page=100&include[]=submission`;
+  const all = [];
+  while (url) {
+    const response = await context.request.get(url, { timeout: 30000 });
+    if (!response.ok()) throw Error(`Canvas assignments HTTP ${response.status()}`);
+    all.push(...await response.json());
+    url = ((response.headers()['link'] || '').match(/<([^>]+)>; rel="next"/) || [])[1];
+  }
+  const assignments = all.map(a => ({
+    id: a.id,
+    name: a.name,
+    tool: a.external_tool_tag_attributes?.url || '',
+    score: a.submission?.score,
+    at: a.submission?.submitted_at,
+    state: a.submission?.workflow_state,
+  }));
   const items = assignments.filter(a => /vocareum\.com/.test(a.tool) && /-(?:Lab|Activity)\b/.test(a.name || ''));
   const done = a => (a.score !== null && a.score !== undefined && Number(a.score) > 0)
     || !!a.at || ['submitted', 'graded', 'pending_review'].includes(a.state || '');

@@ -14,14 +14,14 @@ try {
   const page = await context.newPage();
   async function launchModule() {
     await page.goto(`${root}/modules`, { waitUntil: 'domcontentloaded', timeout: 60000 });
-    const result = await page.evaluate(async (id) => {
-      const modules = await (await fetch(`/api/v1/courses/${id}/modules?per_page=100`)).json();
-      const module = modules.find(m => /AWS re\/Start Launch/i.test(m.name || ''));
-      if (!module) throw Error('Launch module not found');
-      const items = await (await fetch(`/api/v1/courses/${id}/modules/${module.id}/items?per_page=100`)).json();
-      return { module: { id: module.id, state: module.state }, items: items.map(x => ({ id: x.id, title: x.title, type: x.type, content_id: x.content_id, html_url: x.html_url, requirement: x.completion_requirement })) };
-    }, courseId);
-    return result;
+    const origin = 'https://awsrestart.instructure.com';
+    const mr = await context.request.get(`${origin}/api/v1/courses/${courseId}/modules?per_page=100`, { timeout: 30000 });
+    const modules = await mr.json();
+    const module = modules.find(m => /AWS re\/Start Launch/i.test(m.name || ''));
+    if (!module) throw Error('Launch module not found');
+    const ir = await context.request.get(`${origin}/api/v1/courses/${courseId}/modules/${module.id}/items?per_page=100`, { timeout: 30000 });
+    const items = await ir.json();
+    return { module: { id: module.id, state: module.state }, items: items.map(x => ({ id: x.id, title: x.title, type: x.type, content_id: x.content_id, html_url: x.html_url, requirement: x.completion_requirement })) };
   }
   let data = await launchModule();
   console.log(JSON.stringify({ event: 'launch-module', courseId, state: data.module.state }));
