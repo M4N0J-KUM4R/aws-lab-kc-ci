@@ -293,15 +293,18 @@ async function dismissStateModal(popup) {
 }
 
 /**
- * Open the lab's workbench popup. Vocareum keeps one session cookie per
- * student account, so parallel LTI launches can clobber each other and send a
- * popup to the signup page; a staggered retry fixes that.
+ * Open the lab's workbench popup. LTI login is serialized across workers;
+ * independent browser contexts isolate the resulting Vocareum sessions.
  */
 async function openPopup(canvas) {
   let lastUrl = '';
   let launchError = '';
   for (let attempt = 0; attempt < 5; attempt++) {
-    await reserveLaunchSlot();
+    // Keep the slot until the LTI exchange reaches a workbench (or fails).
+    // Merely spacing the clicks still allowed many simultaneous Vocareum
+    // logins, which redirected the popups to signup.php?form=login.
+    const releaseLaunch = await reserveLaunchSlot();
+    try {
     const popupPromise = canvas.waitForEvent('popup', { timeout: 20000 });
     // If the click below fails, this promise is never awaited and would reject
     // later as an unhandled rejection, taking the whole runner down.
@@ -347,11 +350,17 @@ async function openPopup(canvas) {
         await sleep(2000); // catch a delayed redirect to the terms page
         if (/stepid=/.test(popup.url())) return popup;
       }
-      if (/signup\.php|form=login/i.test(lastUrl)) break;
+      if (/signup\.php|form=login/i.test(lastUrl)) {
+        log({ event: 'vocareum-auth-redirect', tag, attempt: attempt + 1 });
+        break;
+      }
       await sleep(500);
     }
     await popup.close().catch(() => {});
     await sleep(3000 + attempt * 4000);
+    } finally {
+      releaseLaunch();
+    }
   }
   const locked = await canvas.getByText(/currently unavailable because you have not yet completed prerequisites/i)
     .first().isVisible().catch(() => false);
@@ -359,8 +368,7 @@ async function openPopup(canvas) {
   throw Error(`popup never reached the workbench; ${lastUrl ? `last URL ${lastUrl.slice(0, 180)}` : `launch failure ${launchError}`}`);
 }
 
-// All workers share one browser context and therefore one Vocareum cookie.
-// Space out LTI logins without serializing the long-running lab work itself.
+// Serialize only the short LTI exchange, not sandbox startup or submission.
 let launchSlots = Promise.resolve();
 let lastLaunchAt = 0;
 async function reserveLaunchSlot() {
@@ -368,12 +376,9 @@ async function reserveLaunchSlot() {
   let release;
   launchSlots = new Promise((resolve) => { release = resolve; });
   await previous;
-  try {
-    await sleep(Math.max(0, lastLaunchAt + launchSpacingMs - Date.now()));
-    lastLaunchAt = Date.now();
-  } finally {
-    release();
-  }
+  await sleep(Math.max(0, lastLaunchAt + launchSpacingMs - Date.now()));
+  lastLaunchAt = Date.now();
+  return release;
 }
 
 async function runOne(context, verifier, assignment) {

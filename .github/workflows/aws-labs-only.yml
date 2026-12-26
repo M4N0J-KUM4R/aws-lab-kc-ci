@@ -8,8 +8,8 @@ on:
         required: true
         type: string
       parallel:
-        # More workers overlap sandbox readiness; the shared Vocareum session
-        # is still protected by staggered launches and the serial repair pass.
+        # More workers overlap sandbox readiness; each worker has an isolated
+        # Vocareum session and LTI logins are serialized.
         description: Concurrent lab/activity workers inside one shared Vocareum session
         required: false
         default: '16'
