@@ -15,14 +15,37 @@ if (!email || !password || !statePath) {
 const browser = await launch();
 try {
   const ctx = await browser.newContext();
-  const page = await ctx.newPage();
-  await page.goto('https://awsrestart.instructure.com/login/canvas', { waitUntil: 'domcontentloaded', timeout: 60000 });
-  await page.getByRole('textbox', { name: 'Email' }).fill(email);
-  await page.getByRole('textbox', { name: 'Password' }).fill(password);
-  await page.getByRole('button', { name: 'Log In' }).click({ noWaitAfter: true });
-  await page.waitForURL((u) => !u.pathname.includes('/login/'), { timeout: 60000 });
-  fs.writeFileSync(statePath, JSON.stringify(await ctx.storageState()), { mode: 0o600 });
-  console.log(JSON.stringify({ event: 'logged-in', title: await page.title(), state: statePath }));
+  const attempts = Math.max(1, Number(process.env.LOGIN_ATTEMPTS || 6));
+  let loggedIn = false;
+  for (let attempt = 1; attempt <= attempts; attempt++) {
+    const page = await ctx.newPage();
+    try {
+      await page.goto('https://awsrestart.instructure.com/login/canvas',
+        { waitUntil: 'domcontentloaded', timeout: 60000 });
+      await page.getByRole('textbox', { name: 'Email' }).fill(email);
+      await page.getByRole('textbox', { name: 'Password' }).fill(password);
+      await page.getByRole('button', { name: 'Log In' }).click({ noWaitAfter: true });
+      await page.waitForURL((u) => !u.pathname.includes('/login/'),
+        { waitUntil: 'domcontentloaded', timeout: 45000 });
+      const ok = await page.evaluate(async () => {
+        const response = await fetch('/api/v1/users/self/profile', { credentials: 'include' });
+        return response.ok;
+      });
+      if (!ok) throw Error('Canvas profile did not authenticate');
+      fs.writeFileSync(statePath, JSON.stringify(await ctx.storageState()), { mode: 0o600 });
+      console.log(JSON.stringify({ event: 'logged-in', attempt, title: await page.title(), state: statePath }));
+      loggedIn = true;
+      break;
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'login-retry', attempt, error: String(error).split('\n')[0].slice(0, 180) }));
+      if (attempt === attempts) throw error;
+      await ctx.clearCookies();
+      await new Promise(resolve => setTimeout(resolve, 3000 + attempt * 4000 + Math.floor(Math.random() * 6000)));
+    } finally {
+      await page.close().catch(() => {});
+    }
+  }
+  if (!loggedIn) throw Error('Canvas login did not complete');
 } finally {
   await browser.close();
 }
