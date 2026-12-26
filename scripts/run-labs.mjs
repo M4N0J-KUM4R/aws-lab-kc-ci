@@ -170,7 +170,9 @@ async function clickOwn(popup, selector, textRe) {
         }
         if (await el.isVisible().catch(() => false)) {
           try {
-            await el.click({ timeout: 5000 });
+            // Do not wait for a navigation that the Vocareum workbench may
+            // never finish. The caller separately checks the submit response.
+            await el.click({ timeout: 5000, noWaitAfter: true });
             return true;
           } catch (e) {
             lastClickError = String(e).split('\n')[0].slice(0, 160);
@@ -506,9 +508,9 @@ async function runOne(context, verifier, assignment) {
       // directly did not trigger a submission on newer workbench shells.
       let clicked = await clickOwn(popup, '#btn-submitasn')
         || !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
-        || !!(await clickByText(popup, /submit/i));
+        || !!(await clickByText(popup, /^submit(?: lab)?$/i));
       if (!clicked) throw Error('submit control not found');
-      notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' err:' + lastClickError : ''}`);
+      notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' fallback:' + lastClickError : ''}`);
       await confirmDialog(popup, 15000, () => V.submitAt > 0);
 
       // Wait for the endpoint or Canvas, whichever acknowledges first.
