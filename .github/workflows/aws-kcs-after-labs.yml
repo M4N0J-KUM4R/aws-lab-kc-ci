@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Resume per-KC jobs for this lab account
         env:
           GH_TOKEN: ${{ github.token }}
@@ -34,4 +34,4 @@ jobs:
           ACCOUNT_ID="$account" node scripts/ci-account.mjs > /dev/null
           echo "Dispatching remaining KCs for $account after lab run $SOURCE_RUN"
           gh workflow run aws-kc-per-job.yml -R "$REPO" --ref main \
-            -f "account=$account" -f parallel=30
+            -f "account=$account" -f parallel=64

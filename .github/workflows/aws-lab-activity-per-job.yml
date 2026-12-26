@@ -34,7 +34,7 @@ jobs:
       lab_activity_pending: ${{ steps.items.outputs.lab_activity_pending }}
       lab_activity_matrix: ${{ steps.items.outputs.lab_activity_matrix }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: account
         env:
           ACCOUNT_ID: ${{ inputs.account }}
@@ -53,33 +53,29 @@ jobs:
           done
           echo '::error::Timed out waiting for prior lab lane'
           exit 1
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Locate Chrome
+      - name: Install Blood Browser
         run: |
-          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
-          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
-          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
-          if ! command -v xvfb-run >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y xvfb
-          fi
+          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
+            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/blood-browser" version
       - name: Log into Canvas
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
           CCET_STATE: ${{ github.workspace }}/state.json
-          HEADFUL: '1'
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+        run: node scripts/login.mjs
       - id: items
         name: Discover unfinished labs and activities
         env:
           CCET_STATE: ${{ github.workspace }}/state.json
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
-          HEADFUL: '1'
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/lab-activity-matrix.mjs >> "$GITHUB_OUTPUT"
+        run: node scripts/lab-activity-matrix.mjs >> "$GITHUB_OUTPUT"
 
   item:
     needs: plan
@@ -106,31 +102,28 @@ jobs:
       LAB_FAIL_ON_MISSING: '1'
       LAB_READY_TIMEOUT: '900000'
       LAB_CANVAS_WAIT: '60000'
-      HEADFUL: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Locate Chrome
+      - name: Install Blood Browser
         run: |
-          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
-          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
-          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
-          if ! command -v xvfb-run >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y xvfb
-          fi
+          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
+            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/blood-browser" version
       - name: Log into Canvas
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+        run: node scripts/login.mjs
       - name: Start, submit, and exit assigned item
         run: |
           set -o pipefail
-          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee item.log
+          node scripts/run-labs.mjs | tee item.log
       - name: Upload failed item report
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: item-failure-${{ inputs.account }}-${{ matrix.assignment_id }}-${{ github.run_id }}
           path: item.log
@@ -150,29 +143,26 @@ jobs:
       ACTS_EXPECT: ${{ needs.plan.outputs.activities_expect }}
       VERIFY_KIND: lab-activities
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
-      HEADFUL: '1'
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Locate Chrome
+      - name: Install Blood Browser
         run: |
-          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
-          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
-          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
-          if ! command -v xvfb-run >/dev/null 2>&1; then
-            sudo apt-get update -qq && sudo apt-get install -y xvfb
-          fi
+          curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/v0.1.1/install.sh \
+            | sh -s -- --prefix "$HOME/.local" --version v0.1.1
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          "$HOME/.local/bin/blood-browser" version
       - name: Log into Canvas
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+        run: node scripts/login.mjs
       - name: Verify labs and activities against Canvas
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
+        run: node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: item-verification-${{ inputs.account }}-${{ github.run_id }}
           path: |

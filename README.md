@@ -8,7 +8,7 @@ are answered, with the result verified against the Canvas API.
 
 | path | what it is |
 | --- | --- |
-| `scripts/browser.mjs` | starts Chrome (system Chrome on macOS and on GitHub runners) |
+| `scripts/browser.mjs` | starts Blood Browser (headless, CDP; installed by the workflows) |
 | `scripts/login.mjs` | logs into Canvas, saves the session to `state.json` |
 | `scripts/kc-batch.template.js` | the KC answering logic and the answer key |
 | `scripts/run-kcs.mjs` | KC lane: answers every KC that is not yet at 100 |
@@ -44,7 +44,7 @@ against Canvas and do not capture screenshots.
 
 Vocareum invalidates a learner's session when independent GitHub jobs launch
 the same learner's items simultaneously. Use one runner per account, with a
-shared browser context and five concurrent lab/activity workers by default.
+shared browser session and 32 concurrent lab/activity workers by default (16 in the combined workflow).
 LTI launches are spaced three seconds apart, while sandbox readiness waits and
 submissions overlap. Accounts run independently in parallel. The runner skips
 Canvas-scored items and the verifier checks all 59 labs and 11 activities.
@@ -52,7 +52,7 @@ Canvas-scored items and the verifier checks all 59 labs and 11 activities.
 ```bash
 for account in acct4 acct5; do
   gh workflow run aws-labs-only.yml --repo M4N0J-KUM4R/aws-lab-kc-ci \
-    -f account="$account" -f parallel=5
+    -f account="$account" -f parallel=32
 done
 ```
 
@@ -106,7 +106,7 @@ node scripts/verify.mjs        # exit code 1 when the targets are not met
 Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE_ID`,
 `KC_LIMIT` (0 = all), `KC_PASSES`, `LAB_CONCURRENCY`, `LAB_KIND` (`lab` / `activity`),
 `LAB_LIMIT`, `LAB_LAUNCH_SPACING_MS`, `LAB_READY_TIMEOUT`, `LAB_CANVAS_WAIT`, `LAB_FORCE_RESUBMIT=1`,
-`LABS_EXPECT`, `KCS_EXPECT`, `HEADFUL=1`, `CHROME_PATH`.
+`LABS_EXPECT`, `KCS_EXPECT`, `BLOOD_BROWSER_PATH`.
 
 ## Notes that cost time to learn
 
