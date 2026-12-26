@@ -168,16 +168,15 @@ async function clickOwn(popup, selector, textRe) {
         }
         if (await el.isVisible().catch(() => false)) {
           try {
-            await el.click({ timeout: 3000 });
+            await el.click({ timeout: 5000 });
             return true;
           } catch (e) {
             lastClickError = String(e).split('\n')[0].slice(0, 160);
-            // An overlay can keep Playwright waiting even though the element's
-            // own handler is usable. DOM click avoids another long timeout.
-            const clicked = await el.evaluate((node) => { node.click(); return true; }).catch(() => false);
-            if (clicked) return true;
-            try { await el.click({ timeout: 2000, force: true }); return true; }
-            catch { /* try another frame */ }
+            try { await el.click({ timeout: 3000, force: true }); return true; }
+            catch {
+              const clicked = await el.evaluate((node) => { node.click(); return true; }).catch(() => false);
+              if (clicked) return true;
+            }
           }
         }
       }
@@ -491,11 +490,10 @@ async function runOne(context, verifier, assignment) {
       V.submitOk = null;
       V.submitMsg = '';
       V.submitAt = 0;
-      // Prefer the workbench handler / DOM click. A normal Playwright click
-      // waited 25s behind overlays and often did not fire, adding a whole
-      // retry cycle despite the lab being ready.
-      let clicked = !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
-        || await clickOwn(popup, '#btn-submitasn')
+      // Click the submit button itself first. Calling confirmSubmitAsnBtn()
+      // directly did not trigger a submission on newer workbench shells.
+      let clicked = await clickOwn(popup, '#btn-submitasn')
+        || !!(await invoke(popup, 'confirmSubmitAsnBtn', '#btn-submitasn', []))
         || !!(await clickByText(popup, /submit/i));
       if (!clicked) throw Error('submit control not found');
       notes.push(`submit#${attempt}:${clicked}${lastClickError ? ' err:' + lastClickError : ''}`);
