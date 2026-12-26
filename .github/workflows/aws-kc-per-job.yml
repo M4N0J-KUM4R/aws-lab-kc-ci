@@ -7,6 +7,11 @@ on:
         description: Account ID from accounts.json
         required: true
         type: string
+      parallel:
+        description: Maximum simultaneous KC jobs for this account
+        required: false
+        default: '12'
+        type: string
 
 permissions:
   contents: read
@@ -64,7 +69,7 @@ jobs:
     timeout-minutes: 45
     strategy:
       fail-fast: false
-      max-parallel: 256
+      max-parallel: ${{ fromJSON(inputs.parallel) }}
       matrix: ${{ fromJSON(needs.plan.outputs.kc_matrix) }}
     concurrency:
       group: restart-kc-${{ inputs.account }}-${{ matrix.assignment_id }}
@@ -142,7 +147,9 @@ jobs:
       - name: Log into Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify KCs against Canvas
-        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()
         uses: actions/upload-artifact@v4
