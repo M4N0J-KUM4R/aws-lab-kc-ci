@@ -12,7 +12,7 @@ on:
         # is still protected by staggered launches and the serial repair pass.
         description: Concurrent lab/activity workers inside one shared Vocareum session
         required: false
-        default: '8'
+        default: '16'
         type: string
       agree_terms:
         description: Accept Vocareum Terms of Use if this learner is prompted
@@ -59,7 +59,7 @@ jobs:
       LAB_CONCURRENCY: ${{ inputs.parallel }}
       LAB_KIND: both
       LAB_LIMIT: '0'
-      LAB_LAUNCH_SPACING_MS: '3000'
+      LAB_LAUNCH_SPACING_MS: '2000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
       LAB_READY_TIMEOUT: '900000'

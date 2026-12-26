@@ -730,30 +730,44 @@ try {
   let index = 0;
   const results = [];
   async function worker(w) {
-    // Spread Canvas page creation slightly. reserveLaunchSlot() separately
-    // enforces the slower Vocareum LTI spacing across all workers.
-    await sleep(w * 500);
-    while (true) {
-      const i = index++;
-      if (i >= pending.length) break;
-      let r;
-      try {
-        r = await runOne(context, verifier, pending[i]);
-      } catch (e) {
-        // One bad lab must not stop the batch.
-        r = { name: pending[i].name, id: pending[i].id, status: 'error', error: String(e).slice(0, 300) };
+    // Vocareum rotates its session on LTI launch. A single shared browser
+    // context makes concurrent popups invalidate each other's cookies, so
+    // each worker owns an isolated Vocareum session. Canvas storage state is
+    // copied once at creation; re-login, if needed, is local to this worker.
+    const workContext = await browser.newContext({ storageState: statePath });
+    try {
+      await sleep(w * 250);
+      while (true) {
+        const i = index++;
+        if (i >= pending.length) break;
+        let r;
+        try {
+          r = await runOne(workContext, verifier, pending[i]);
+        } catch (e) {
+          // One bad lab must not stop the batch.
+          r = { name: pending[i].name, id: pending[i].id, status: 'error', error: String(e).slice(0, 300) };
+        }
+        results.push(r);
+        log(r);
       }
-      results.push(r);
-      log(r);
+    } finally {
+      await workContext.close().catch(() => {});
     }
   }
-  await Promise.all(Array.from({ length: concurrency }, (_, w) => worker(w)));
+  await Promise.all(Array.from({ length: Math.min(concurrency, pending.length) }, (_, w) => worker(w)));
 
   // Reconciliation: Canvas is the truth. Re-read every lab we touched and
   // report the ones whose submission never landed, so they can be redone.
   await sleep(20000);
   const touched = new Set(results.map((r) => r.id));
-  const after = await allAssignments(verifier);
+  let after;
+  try { after = await allAssignments(verifier); }
+  catch (e) {
+    if (!String(e).includes('SESSION_EXPIRED') || !await relogin(context)) throw e;
+    await verifier.goto(`https://awsrestart.instructure.com/courses/${courseId}/modules`,
+      { waitUntil: 'domcontentloaded', timeout: 60000 });
+    after = await allAssignments(verifier);
+  }
   const missing = unscoredTouched(after, touched);
   const landed = after.filter((a) => touched.has(a.id) && isScored(a.submission)).length;
   log({ event: 'reconcile', tag, landed, missing: missing.length, missingIds: missing.slice(0, 40) });
