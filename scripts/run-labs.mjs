@@ -295,6 +295,7 @@ async function dismissStateModal(popup) {
  * popup to the signup page; a staggered retry fixes that.
  */
 async function openPopup(canvas) {
+  let lastUrl = '';
   for (let attempt = 0; attempt < 5; attempt++) {
     await reserveLaunchSlot();
     const popupPromise = canvas.waitForEvent('popup', { timeout: 90000 });
@@ -312,13 +313,36 @@ async function openPopup(canvas) {
     if (!clicked) { await sleep(3000); continue; }
     const popup = await popupPromise;
     popup.on('dialog', async (d) => { await d.accept().catch(() => {}); });
-    await popup.waitForFunction(() => document.body && document.body.innerText.length > 10,
-      { timeout: 120000, polling: 500 }).catch(() => {});
-    if (/stepid=/.test(popup.url())) return popup;
+    // A first-time learner may be redirected to Vocareum Terms of Use. The
+    // workbench shell can have an empty body, so inspect navigation rather
+    // than waiting two minutes for body text that may never arrive.
+    const deadline = Date.now() + 45000;
+    while (Date.now() < deadline) {
+      lastUrl = popup.url();
+      if (/terms_new/i.test(lastUrl)) {
+        if (env.LAB_AGREE_TERMS !== '1') {
+          await popup.close().catch(() => {});
+          throw Error('Vocareum Terms of Use requires LAB_AGREE_TERMS=1');
+        }
+        const agree = popup.getByRole('button', { name: /^I Agree$/i }).first();
+        if (await agree.isVisible().catch(() => false)) {
+          await agree.click({ timeout: 15000 });
+          log({ event: 'vocareum-terms-accepted', tag });
+          await sleep(1000);
+          continue;
+        }
+      }
+      if (/stepid=/.test(lastUrl)) {
+        await sleep(2000); // catch a delayed redirect to the terms page
+        if (/stepid=/.test(popup.url())) return popup;
+      }
+      if (/signup\.php|form=login/i.test(lastUrl)) break;
+      await sleep(500);
+    }
     await popup.close().catch(() => {});
     await sleep(3000 + attempt * 4000);
   }
-  throw Error('popup never reached the workbench');
+  throw Error(`popup never reached the workbench; last URL ${lastUrl.slice(0, 180)}`);
 }
 
 // All workers share one browser context and therefore one Vocareum cookie.
