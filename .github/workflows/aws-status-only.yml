@@ -23,9 +23,9 @@ jobs:
         env:
           ACCOUNT_ID: ${{ inputs.account }}
         run: node scripts/ci-account.mjs >> "$GITHUB_OUTPUT"
-      - run: bash scripts/install-blood-browser.sh
-      - name: Log in
+      - name: Log in with Chrome
         env:
+          STATUS_BROWSER: chrome
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
           CCET_STATE: ${{ runner.temp }}/state.json

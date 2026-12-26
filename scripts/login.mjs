@@ -4,6 +4,7 @@
 // Canvas student sessions expire after a while; the lab runner re-logs in on
 // its own (CCET_EMAIL / CCET_PASSWORD), so this script only has to run once.
 import fs from 'fs';
+import { chromium } from 'playwright-core';
 import { launch, closeBrowser } from './browser.mjs';
 
 const { CCET_EMAIL: email, CCET_PASSWORD: password, CCET_STATE: statePath } = process.env;
@@ -12,7 +13,9 @@ if (!email || !password || !statePath) {
   process.exit(2);
 }
 
-const browser = await launch();
+const browser = process.env.STATUS_BROWSER === 'chrome'
+  ? await chromium.launch({channel: 'chrome', headless: true})
+  : await launch();
 try {
   const ctx = await browser.newContext();
   const attempts = Math.max(1, Number(process.env.LOGIN_ATTEMPTS || 6));
