@@ -87,6 +87,8 @@ jobs:
           fi
       - name: Log into Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - name: Check course prerequisites
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
       - name: Start, submit, and exit labs and activities
         id: primary
         continue-on-error: true

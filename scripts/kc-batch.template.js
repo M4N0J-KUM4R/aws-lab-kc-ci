@@ -27,6 +27,8 @@ async (page) => {
      const qmap=new Map(data.questions.map(q=>[normalize(q.question),q]));
      for(let launchTry=0;launchTry<5&&!popup;launchTry++){
        await main.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${assignment.id}`,{waitUntil:'domcontentloaded',timeout:30000});
+       if(await main.getByText(/currently unavailable because you have not yet completed prerequisites/i).first().isVisible().catch(()=>false))
+         throw Error('PREREQUISITES_LOCKED: complete the AWS re/Start Launch module first');
        const before=new Set(main.context().pages());
        const launch=main.locator('[data-testid="lti-external-tool"]').contentFrame().getByRole('button',{name:/^Load .* in a new window$/});
        await launch.click({timeout:30000,noWaitAfter:true}).catch(async()=>{

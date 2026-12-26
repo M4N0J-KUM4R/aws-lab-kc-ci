@@ -353,6 +353,9 @@ async function openPopup(canvas) {
     await popup.close().catch(() => {});
     await sleep(3000 + attempt * 4000);
   }
+  const locked = await canvas.getByText(/currently unavailable because you have not yet completed prerequisites/i)
+    .first().isVisible().catch(() => false);
+  if (locked) throw Error('PREREQUISITES_LOCKED: complete the AWS re/Start Launch module first');
   throw Error(`popup never reached the workbench; ${lastUrl ? `last URL ${lastUrl.slice(0, 180)}` : `launch failure ${launchError}`}`);
 }
 
@@ -384,6 +387,12 @@ async function runOne(context, verifier, assignment) {
     canvas = await context.newPage();
     await canvas.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${id}`,
       { waitUntil: 'domcontentloaded', timeout: 60000 });
+    // A course-wide intake prerequisite can lock every lab. Detect that
+    // before spending minutes retrying a launch button that does not exist.
+    const locked = canvas.getByText(/currently unavailable because you have not yet completed prerequisites/i);
+    if (await locked.first().isVisible().catch(() => false)) {
+      throw Error('PREREQUISITES_LOCKED: complete the AWS re/Start Launch module first');
+    }
 
     const before = await submission(canvas, id).catch(async (e) => {
       if (String(e).includes('SESSION_EXPIRED')) {
