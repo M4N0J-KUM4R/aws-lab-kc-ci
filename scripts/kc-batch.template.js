@@ -25,15 +25,19 @@ async (page) => {
      const data=byName.get(normalize(assignment.name));
      if(!data) throw Error('No local answers');
      const qmap=new Map(data.questions.map(q=>[normalize(q.question),q]));
-     for(let launchTry=0;launchTry<3&&!popup;launchTry++){
+     for(let launchTry=0;launchTry<5&&!popup;launchTry++){
        await main.goto(`https://awsrestart.instructure.com/courses/${courseId}/assignments/${assignment.id}`,{waitUntil:'domcontentloaded',timeout:30000});
        const before=new Set(main.context().pages());
-       await main.locator('[data-testid="lti-external-tool"]').contentFrame().getByRole('button',{name:/^Load .* in a new window$/}).click({timeout:30000}).catch(()=>{});
-       for(let wait=0;wait<80;wait++){
+       const launch=main.locator('[data-testid="lti-external-tool"]').contentFrame().getByRole('button',{name:/^Load .* in a new window$/});
+       await launch.click({timeout:30000,noWaitAfter:true}).catch(async()=>{
+         await launch.evaluate(el=>el.click()).catch(()=>{});
+       });
+       for(let wait=0;wait<120;wait++){
          popup=main.context().pages().find(p=>!before.has(p)&&!p.isClosed());
          if(popup)break;
          await main.waitForTimeout(250);
        }
+       if(!popup)await main.waitForTimeout(1000*(launchTry+1));
      }
      if(!popup)throw Error('LTI popup did not open');
      let frame;

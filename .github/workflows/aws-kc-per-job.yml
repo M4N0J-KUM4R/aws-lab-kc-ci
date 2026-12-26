@@ -10,7 +10,7 @@ on:
       parallel:
         description: Maximum simultaneous KC jobs for this account
         required: false
-        default: '12'
+        default: '30'
         type: string
 
 permissions:

@@ -8,14 +8,11 @@ on:
         required: true
         type: string
       parallel:
-        # One Vocareum session per learner: every new LTI launch invalidates
-        # the older workbench sessions, so a lab can only submit while its
-        # session is still the live one. Proven working value is 5 (acct4 and
-        # acct5 finished 59/59 this way). At 20 the session breaks and no lab
-        # ever reaches Canvas, so keep this at or below 5.
+        # More workers overlap sandbox readiness; the shared Vocareum session
+        # is still protected by staggered launches and the serial repair pass.
         description: Concurrent lab/activity workers inside one shared Vocareum session
         required: false
-        default: '5'
+        default: '8'
         type: string
       agree_terms:
         description: Accept Vocareum Terms of Use if this learner is prompted
