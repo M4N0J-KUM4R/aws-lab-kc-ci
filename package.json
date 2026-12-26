@@ -8,7 +8,8 @@
     "login": "node scripts/login.mjs",
     "kcs": "node scripts/run-kcs.mjs",
     "labs": "node scripts/run-labs.mjs",
-    "verify": "node scripts/verify.mjs"
+    "verify": "node scripts/verify.mjs",
+    "test": "node --test"
   },
   "dependencies": {
     "playwright-core": "1.58.2"

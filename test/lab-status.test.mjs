@@ -1,0 +1,22 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isSubmitted, isScored, needsLabWork, unscoredTouched } from '../scripts/lab-status.mjs';
+
+test('a submitted but ungraded lab remains pending and missing', () => {
+  const s = { workflow_state: 'submitted', submitted_at: '2026-12-26T10:00:00Z', score: null };
+  assert.equal(isSubmitted(s), true);
+  assert.equal(isScored(s), false);
+  assert.equal(needsLabWork(s), true);
+  assert.deepEqual(unscoredTouched([{ id: 42, name: 'Lab', submission: s }], new Set([42])), ['42:Lab']);
+});
+
+test('a scored lab is skipped by the repair pass', () => {
+  const s = { workflow_state: 'graded', submitted_at: '2026-12-26T10:00:00Z', score: 1 };
+  assert.equal(needsLabWork(s), false);
+  assert.deepEqual(unscoredTouched([{ id: 42, name: 'Lab', submission: s }], new Set([42])), []);
+});
+
+test('a zero-score or never-submitted lab remains pending', () => {
+  assert.equal(needsLabWork({ workflow_state: 'graded', score: 0 }), true);
+  assert.equal(needsLabWork(null), true);
+});

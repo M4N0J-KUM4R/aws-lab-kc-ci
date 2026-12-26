@@ -24,6 +24,7 @@
 //   CCET_TAG=a1 node run-vocab-conc.mjs
 import fs from 'fs';
 import { launch } from './browser.mjs';
+import { isSubmitted, isScored, needsLabWork, unscoredTouched } from './lab-status.mjs';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const env = process.env;
@@ -94,10 +95,6 @@ async function submission(page, id) {
     return { workflow_state: s.workflow_state, submitted_at: s.submitted_at, score: s.score };
   }, { courseId, id });
 }
-
-const isSubmitted = (s) => !!(s && (s.submitted_at || (s.score !== null && s.score !== undefined)
-  || ['submitted', 'graded', 'pending_review'].includes(s.workflow_state)));
-const isScored = (s) => !!(s && s.score !== null && s.score !== undefined && Number(s.score) > 0);
 
 const scopeOf = (url) => ({
   asnid: (url.match(/asnid=(\d+)/) || [])[1] || null,
@@ -390,8 +387,9 @@ async function runOne(context, verifier, assignment) {
       throw e;
     });
     if (isScored(before)) return { name, id, status: 'already-scored', score: before.score };
-    if (isSubmitted(before) && !forceResubmit) return { name, id, status: 'already-submitted', submission: before };
-    if (isSubmitted(before)) notes.push('force-resubmit');
+    // A Canvas submission without a score is not finished. It can be a
+    // previous Vocareum attempt whose grade never passed back to Canvas.
+    if (isSubmitted(before)) notes.push(forceResubmit ? 'force-resubmit' : 'ungraded-resubmit');
     // A lab that is already in "submitted" but never graded (no score) is NOT
     // done: Vocareum only sends the grade when the lab is started and the
     // submit is accepted. The pre-existing submission must therefore never be
@@ -657,7 +655,7 @@ try {
   if (assignmentId) pending = pending.filter((a) => a.id === assignmentId);
   // An item may finish between matrix discovery and job startup. Keep an
   // explicitly assigned item so runOne can report already-scored cleanly.
-  if (!assignmentId) pending = pending.filter((a) => !isScored(a.submission));
+  if (!assignmentId) pending = pending.filter((a) => needsLabWork(a.submission));
   // A second runner for the same account works from the same pending list, so
   // it must be told which ids the first runner took: the first writes its plan
   // (LAB_PLAN_OUT) and the second excludes it (LAB_EXCLUDE_PLAN).
@@ -715,8 +713,7 @@ try {
   await sleep(20000);
   const touched = new Set(results.map((r) => r.id));
   const after = await allAssignments(verifier);
-  const missing = after.filter((a) => touched.has(a.id) && !isScored(a.submission)
-    && !isSubmitted(a.submission)).map((a) => `${a.id}:${a.name}`);
+  const missing = unscoredTouched(after, touched);
   const landed = after.filter((a) => touched.has(a.id) && isScored(a.submission)).length;
   log({ event: 'reconcile', tag, landed, missing: missing.length, missingIds: missing.slice(0, 40) });
 
@@ -729,7 +726,9 @@ try {
     error: results.filter((x) => x.status === 'error').length,
     total: results.length,
   });
-  if (env.LAB_FAIL_ON_MISSING === '1' && (missing.length || results.some((r) => ['error', 'unverified'].includes(r.status)))) {
+  // A worker may report an error after Vocareum has already passed its grade
+  // back. Only the final Canvas score determines whether the repair job runs.
+  if (env.LAB_FAIL_ON_MISSING === '1' && missing.length) {
     process.exitCode = 1;
   }
 } finally {

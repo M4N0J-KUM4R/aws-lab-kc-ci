@@ -46,6 +46,8 @@ jobs:
     needs: plan
     runs-on: ${{ vars.LABS_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 300
+    outputs:
+      primary_outcome: ${{ steps.primary.outcome }}
     concurrency:
       # One driver per student: a second dispatch for the same account waits
       # for the running one instead of cancelling it mid-flight. Cancelling a
@@ -89,6 +91,8 @@ jobs:
       - name: Log into Canvas
         run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Start, submit, and exit labs and activities
+        id: primary
+        continue-on-error: true
         run: |
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
@@ -100,8 +104,61 @@ jobs:
           path: labs.log
           if-no-files-found: warn
 
-  verify:
+  # A new runner gets a fresh browser and IP after a transient Vocareum or
+  # Cloudflare failure. run-labs discovers only items still lacking a score.
+  repair:
     needs: [plan, labs]
+    if: ${{ needs.plan.result == 'success' && needs.labs.outputs.primary_outcome == 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    concurrency:
+      group: restart-labs-${{ inputs.account }}
+      cancel-in-progress: false
+    env:
+      CCET_EMAIL: ${{ needs.plan.outputs.email }}
+      CCET_PASSWORD: ${{ secrets[needs.plan.outputs.password_secret] }}
+      CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      LAB_CONCURRENCY: '1'
+      LAB_KIND: both
+      LAB_LIMIT: '0'
+      LAB_LAUNCH_SPACING_MS: '5000'
+      LAB_FAIL_ON_MISSING: '1'
+      LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
+      LAB_READY_TIMEOUT: '900000'
+      LAB_CANVAS_WAIT: '60000'
+      HEADFUL: '1'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Locate Chrome
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - name: Retry only unscored labs and activities
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee repair.log
+      - name: Upload repair report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-repair-${{ inputs.account }}-${{ github.run_id }}
+          path: repair.log
+          if-no-files-found: warn
+
+  verify:
+    needs: [plan, labs, repair]
     if: ${{ always() && needs.plan.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
