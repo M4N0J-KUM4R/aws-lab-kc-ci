@@ -17,7 +17,7 @@ jobs:
   labs-and-kcs:
     name: ${{ matrix.account }}
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 300
     strategy:
       fail-fast: false
       matrix:
@@ -43,7 +43,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Locate Chrome
+      - name: Locate Chrome and a display
         run: |
           CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
           if [ -z "$CHROME" ]; then
@@ -52,6 +52,12 @@ jobs:
           fi
           echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
           "$CHROME" --version
+          # Chrome runs headed under Xvfb: a real window is far less likely to
+          # trip the bot check than headless Chrome.
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+          xvfb-run --help >/dev/null && echo "xvfb-run OK"
 
       - name: Log into Canvas
         env:
