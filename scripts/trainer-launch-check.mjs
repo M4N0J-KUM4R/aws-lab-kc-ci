@@ -1,7 +1,7 @@
 // Launch-only diagnostic. No answer key, assessment interaction, or submissions.
 import { performance } from 'node:perf_hooks';
-import { request } from 'playwright-core';
-import { launch, closeBrowser } from './browser.mjs';
+import { chromium, request } from 'playwright-core';
+import { closeBrowser } from './browser.mjs';
 import { welcomeLoaded, welcomeSignals } from './welcome-signals.mjs';
 import { retryFailedLaunch } from './kc-retry.mjs';
 
@@ -43,7 +43,9 @@ try {
   if (candidates.length !== 1) throw Error('No unique matching active course; no items launched');
   const courseId = candidates[0].id;
   const assignments = await pages('/api/v1/courses/'+courseId+'/assignments?per_page=100&include[]=submission');
-  browser = await launch();
+  // Use full Chrome for the launch-only probe, not the lightweight CDP renderer.
+  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  console.log(JSON.stringify({event:'probe-browser', version:browser.version()}));
   const ctx = await browser.newContext({storageState:state});
   const batchStart = performance.now();
   const single = process.env.LAUNCH_SAMPLE === 'one';
