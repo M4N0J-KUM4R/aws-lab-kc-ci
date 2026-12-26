@@ -10,7 +10,8 @@ async (page) => {
  async function getAll() {
    return await main.evaluate(async cid => {let url=`/api/v1/courses/${cid}/assignments?per_page=100&include[]=submission`,a=[];while(url){let r=await fetch(url,{credentials:'include'});if(!r.ok)throw Error('Canvas '+r.status);a.push(...await r.json());let m=(r.headers.get('Link')||'').match(/<([^>]+)>; rel="next"/);url=m?.[1]}return a},courseId);
  }
- const pending=(await getAll()).filter(a=>a.name.startsWith('KC ')&&a.submission?.score!==100).slice(0,LIMIT>0?LIMIT:undefined);
+ const targetId=Number(process.env.KC_ASSIGNMENT_ID||0);
+ const pending=(await getAll()).filter(a=>a.name.startsWith('KC ')&&a.submission?.score!==100&&(!targetId||a.id===targetId)).slice(0,LIMIT>0?LIMIT:undefined);
  const out=[];
  // A control can be matched case-insensitively: the course shells name the
  // same button "submit", "Submit" or "SUBMIT".

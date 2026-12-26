@@ -19,11 +19,11 @@ are answered, with the result verified against the Canvas API.
 
 ## GitHub Actions
 
-The workflow runs **KC and lab lanes independently for each account**. With the
-current two accounts, four jobs start in parallel; each lab lane opens up to five
-Vocareum labs concurrently. A final verification job per account runs after the
-lanes finish. Code pushes do not start jobs, preventing duplicate live lab
-sessions. Dispatch a run from the Actions tab or with:
+The workflow runs **one job per account, the accounts in parallel**: each job
+answers that account's Knowledge Checks, then drives its labs, then a
+verification job checks the result against the Canvas API. Each lab lane opens
+up to five Vocareum labs concurrently. Code pushes do not start jobs, preventing
+duplicate live lab sessions. Dispatch a run from the Actions tab or with:
 
 ```bash
 gh workflow run aws-labs-kcs.yml --repo M4N0J-KUM4R/aws-lab-kc-ci
@@ -57,6 +57,13 @@ Environment variables: `CCET_EMAIL`, `CCET_PASSWORD`, `CCET_STATE`, `CCET_COURSE
 
 ## Notes that cost time to learn
 
+- **One Vocareum session per student.** The labs and the Knowledge Checks are
+  both served by Vocareum and share a single session, so the two lanes of one
+  account run in sequence, never at the same time; running them side by side
+  invalidates the session (the popup lands on the signup page, "INVALID_SESSION")
+  and both lanes fail. Different accounts never share a session, so those run
+  side by side. The same rule applies to a local run and to a CI run of the
+  same account: one driver per account.
 - **Canvas is the only truth.** A lab counts as done when Canvas records a
   submission; a KC counts when its Canvas score is 100.
 - **Readiness comes from Vocareum**, from `a=labready` answering
