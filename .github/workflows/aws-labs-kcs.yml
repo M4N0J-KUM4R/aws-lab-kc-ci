@@ -18,6 +18,11 @@ on:
         description: 'Comma-separated account IDs from accounts.json (blank = all)'
         required: false
         type: string
+      verify_only:
+        description: 'Only run the verification jobs, skip the KC and lab lanes'
+        required: false
+        type: string
+        default: 'false'
 
 permissions:
   contents: read
@@ -38,6 +43,7 @@ jobs:
 
   kcs:
     needs: plan
+    if: ${{ inputs.verify_only != 'true' }}
     name: ${{ matrix.account }} / knowledge checks
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -93,7 +99,7 @@ jobs:
 
   labs:
     needs: [plan, kcs]
-    if: ${{ always() && needs.plan.result == 'success' }}
+    if: ${{ always() && needs.plan.result == 'success' && inputs.verify_only != 'true' }}
     name: ${{ matrix.account }} / labs
     runs-on: ubuntu-latest
     timeout-minutes: 240
