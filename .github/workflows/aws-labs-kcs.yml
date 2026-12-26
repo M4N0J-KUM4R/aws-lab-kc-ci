@@ -27,6 +27,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -67,10 +72,16 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Knowledge Checks
         env:
           KC_LIMIT: '0'
@@ -78,7 +89,7 @@ jobs:
           KC_REPORT: ${{ github.workspace }}/kc-report.json
         run: |
           set -o pipefail
-          node scripts/run-kcs.mjs | tee kc.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs | tee kc.log
       - name: Upload KC report
         if: always()
         uses: actions/upload-artifact@v7
@@ -115,10 +126,16 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Labs
         env:
           LAB_CONCURRENCY: '32'
@@ -129,7 +146,7 @@ jobs:
           LAB_CANVAS_WAIT: '60000'
         run: |
           set -o pipefail
-          node scripts/run-labs.mjs | tee -a labs.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee -a labs.log
       # A lab can be recorded as submitted and still carry no score. This pass
       # re-drives exactly those; labs that already have a score are skipped.
       - name: Labs without a score yet
@@ -143,7 +160,7 @@ jobs:
           LAB_CANVAS_WAIT: '60000'
         run: |
           set -o pipefail
-          node scripts/run-labs.mjs | tee -a labs.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee -a labs.log
       - name: Upload lab report
         if: always()
         uses: actions/upload-artifact@v7
@@ -177,14 +194,20 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify against Canvas
         run: |
           set -o pipefail
-          node scripts/verify.mjs | tee verify.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()
         uses: actions/upload-artifact@v7

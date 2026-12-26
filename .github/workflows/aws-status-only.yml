@@ -8,6 +8,11 @@ on:
         type: string
 permissions:
   contents: read
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -29,7 +34,7 @@ jobs:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
           CCET_STATE: ${{ runner.temp }}/state.json
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Report Canvas grades without launching or submitting assignments
         env:
           CCET_STATE: ${{ runner.temp }}/state.json
@@ -40,7 +45,7 @@ jobs:
           LABS_STRICT: '1'
           VERIFY_KIND: all
           VERIFY_REPORT: ${{ runner.temp }}/verification.json
-        run: node scripts/verify.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

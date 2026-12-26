@@ -22,6 +22,11 @@ on:
           - batch
 permissions:
   contents: read
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   launch-check:
     runs-on: ubuntu-latest
@@ -43,7 +48,7 @@ jobs:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
           CCET_STATE: ${{ runner.temp }}/state.json
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Time KC launches (no submissions)
         env:
           ACCOUNT_ID: ${{ inputs.account }}

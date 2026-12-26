@@ -524,6 +524,7 @@ async function runOne(context, verifier, assignment) {
     let ready = docLab;
     let lastState = '';
     let lastKick = 0;
+    let sawCreating = false;
     const provisioning = provisioningTracker();
     while (!docLab && Date.now() - begin < readyTimeout) {
       st = await labState(popup, scope);
@@ -544,8 +545,11 @@ async function runOne(context, verifier, assignment) {
         continue;
       }
       // The start click can be swallowed by the Start Lab progress modal, and a
-      // session that ended has to be started again.
+      // session that ended has to be started again. A lab that is already
+      // provisioning must be left alone: another Start Lab click cancels the
+      // creation that is in flight and the lab never comes up.
       if ((st.state === 'not-started' || st.state === 'ended')
+        && !sawCreating
         && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
         lastKick = Date.now();
         await dismissOverlays(popup);
@@ -555,6 +559,7 @@ async function runOne(context, verifier, assignment) {
           || await clickByText(popup, /start\s*lab/i);
         if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
       }
+      if (st.state === 'starting') sawCreating = true;
       await sleep(5000);
     }
     if (!ready) throw Error(`not ready after ${Math.round((Date.now() - begin) / 1000)}s`);

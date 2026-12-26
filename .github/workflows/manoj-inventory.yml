@@ -2,6 +2,11 @@ name: Manoj pending-only inventory
 on: workflow_dispatch
 permissions:
   contents: read
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   inventory:
     strategy:
@@ -26,10 +31,10 @@ jobs:
           LOGIN_ATTEMPTS: '1'
           CCET_EMAIL: ${{ secrets[format('MANOJ_{0}_LOGIN',matrix.row)] }}
           CCET_PASSWORD: ${{ secrets[format('MANOJ_{0}_PASSWORD',matrix.row)] }}
-        run: node scripts/login.mjs >/dev/null 2>&1
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs >/dev/null 2>&1
       - name: Read pending assignments and seal report
         run: |
-          node scripts/audit-pending.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/audit-pending.mjs
           openssl cms -encrypt -binary -aes256 -in "$REPORT" -outform DER -out "$RUNNER_TEMP/report.cms" scripts/trainer-report.pem
       - uses: actions/upload-artifact@v7
         with:

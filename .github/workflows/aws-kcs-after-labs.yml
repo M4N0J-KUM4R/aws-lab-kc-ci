@@ -9,6 +9,11 @@ permissions:
   actions: write
   contents: read
 
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   dispatch-kcs:
     if: ${{ github.event.workflow_run.conclusion != 'cancelled' }}

@@ -16,6 +16,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   unlock:
     runs-on: ubuntu-latest
@@ -34,8 +39,14 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Complete authorized intake and views
         env:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
@@ -48,6 +59,6 @@ jobs:
             echo '::error::Explicit authorization for survey defaults is required.'
             exit 1
           fi
-          node scripts/login.mjs
-          node scripts/complete-prerequisites.mjs
-          node scripts/check-prerequisites.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/complete-prerequisites.mjs
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs

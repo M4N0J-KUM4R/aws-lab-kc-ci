@@ -1,10 +1,16 @@
 // One place that knows how to start a browser, on a laptop and on a CI runner.
 //
-// Blood Browser is a single headless binary (no Chromium download). It speaks
-// the Chrome DevTools Protocol, so the scripts keep using playwright-core and
-// simply attach with chromium.connectOverCDP().
+// Default: real Chrome, driven by playwright-core. Chrome renders the Rustici
+// SCORM player (the Knowledge Checks) and the Vocareum workbench correctly.
 //
-// Install: curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
+// Blood Browser is a lightweight headless binary that speaks CDP. It is much
+// cheaper per process, but it does NOT render the SCORM player: the KC popup
+// stays on "Please wait. Loading..." with no ScormContent frame, and the
+// workbench Start Lab click does not take effect. It is therefore opt-in
+// (BLOOD_BROWSER=1) and never the default.
+//
+// Install Blood Browser (optional):
+//   curl -fsSL https://raw.githubusercontent.com/context-dot-dev/blood-browser/main/install.sh | sh
 // Override the binary path with BLOOD_BROWSER_PATH.
 import { createRequire } from 'module';
 import { spawn } from 'child_process';
@@ -14,6 +20,27 @@ import path from 'path';
 
 const require = createRequire(import.meta.url);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// playwright-core is a dependency of this repo (no browser download needed)
+// and the Chrome binary is whatever the machine already has:
+//   - macOS:  /Applications/Google Chrome.app/...
+//   - ubuntu-latest (GitHub Actions): /usr/bin/google-chrome-stable
+const CHROME_CANDIDATES = [
+  '/usr/bin/google-chrome-stable',
+  '/usr/bin/google-chrome',
+  '/usr/bin/chromium-browser',
+  '/usr/bin/chromium',
+  '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+  '/Applications/Chromium.app/Contents/MacOS/Chromium',
+];
+
+export function findChrome() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  for (const p of CHROME_CANDIDATES) {
+    try { if (fs.existsSync(p)) return p; } catch { /* next */ }
+  }
+  return undefined;
+}
 
 function findBloodBrowser() {
   if (process.env.BLOOD_BROWSER_PATH) return process.env.BLOOD_BROWSER_PATH;
@@ -56,8 +83,34 @@ async function waitForCdp(endpoint, timeoutMs, child, getStderr) {
   throw Error(`Blood Browser CDP listener did not start at ${endpoint}${getStderr() ? `: ${getStderr()}` : ''}`);
 }
 
-/** Launch Blood Browser (headless) and return a Playwright browser connected over CDP. */
+/**
+ * Launch a browser and return the Playwright browser instance.
+ *
+ * Chrome is the default. BLOOD_BROWSER=1 selects the lightweight CDP renderer
+ * (it cannot render the SCORM player, so only use it for plain web work).
+ */
 export async function launch() {
+  if (process.env.BLOOD_BROWSER === '1') return await launchBloodBrowser();
+  const { chromium } = require('playwright-core');
+  const headless = process.env.HEADFUL === '1' ? false : true;
+  const executablePath = findChrome();
+  if (!executablePath) {
+    throw new Error('No Chrome binary found. Set CHROME_PATH (or BLOOD_BROWSER=1).');
+  }
+  return await chromium.launch({
+    headless,
+    executablePath,
+    args: [
+      '--disable-blink-features=AutomationControlled',
+      '--disable-dev-shm-usage',
+      '--no-first-run',
+      '--no-default-browser-check',
+    ],
+  });
+}
+
+/** Launch Blood Browser (headless) and return a Playwright browser connected over CDP. */
+async function launchBloodBrowser() {
   const { chromium } = require('playwright-core');
   const binary = findBloodBrowser();
   const port = await freePort();
@@ -111,7 +164,10 @@ export async function closeBrowser(browser, timeoutMs = 8000) {
       browser.close().then(() => null, () => null),
       new Promise((resolve) => { timer = setTimeout(() => resolve(timedOut), timeoutMs); }),
     ]);
-    if (result === timedOut) browser.process()?.kill('SIGKILL');
+    // Only the Blood Browser launcher owns a child process.
+    if (result === timedOut && typeof browser.process === 'function') {
+      browser.process()?.kill('SIGKILL');
+    }
   } finally {
     clearTimeout(timer);
   }

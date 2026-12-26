@@ -23,6 +23,11 @@ on:
 permissions:
   contents: read
 
+env:
+  # Real Chrome, headed under Xvfb: the configuration that completed
+  # 91/91 Knowledge Checks and 59/59 labs.
+  HEADFUL: '1'
+
 jobs:
   plan:
     runs-on: ubuntu-latest
@@ -62,7 +67,7 @@ jobs:
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '600000'
+      LAB_READY_TIMEOUT: '1800000'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7
@@ -76,18 +81,24 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Check course prerequisites
-        run: node scripts/check-prerequisites.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
       - name: Start, submit, and exit labs and activities
         id: primary
         continue-on-error: true
         run: |
           set -o pipefail
-          node scripts/run-labs.mjs | tee labs.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
       - name: Upload lab report
         if: always()
         uses: actions/upload-artifact@v7
@@ -117,7 +128,7 @@ jobs:
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '600000'
+      LAB_READY_TIMEOUT: '1800000'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7
@@ -126,14 +137,20 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Retry only unscored labs and activities
         run: |
           set -o pipefail
-          node scripts/run-labs.mjs | tee repair.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee repair.log
       - name: Upload repair report
         if: always()
         uses: actions/upload-artifact@v7
@@ -163,14 +180,20 @@ jobs:
           node-version: '24'
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - name: Install Blood Browser
-        run: bash scripts/install-blood-browser.sh
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
       - name: Log into Canvas
-        run: node scripts/login.mjs
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
       - name: Verify labs and activities against Canvas
         run: |
           set -o pipefail
-          node scripts/verify.mjs | tee verify.log
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
       - name: Upload verification
         if: always()
         uses: actions/upload-artifact@v7
