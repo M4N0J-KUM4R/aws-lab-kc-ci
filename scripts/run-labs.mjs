@@ -546,14 +546,17 @@ async function runOne(context, verifier, assignment) {
           // for a new sandbox, and that is what made this lab pass before the
           // fail-fast change: do not give up on the first refusal.
           if (st.state === 'failed') {
-            failedStarts++;
-            if (failedStarts >= startAttempts) {
-              throw Error('sandbox provisioning failed: ' + st.raw);
-            }
-            notes.push(`start-retry:${failedStarts}`);
-            log({ event: 'sandbox-retry', tag, id, attempt: failedStarts, error: st.raw });
+            // Count actual retry clicks, not repeated polls of one stale
+            // CREATE_FAILED response. The old loop exhausted its three-start
+            // budget in 45 seconds while making only one retry click.
             if (Date.now() - lastKick > 60000) {
+              if (failedStarts >= startAttempts - 1) {
+                throw Error('sandbox provisioning failed: ' + st.raw);
+              }
+              failedStarts++;
               lastKick = Date.now();
+              notes.push(`start-retry:${failedStarts}`);
+              log({ event: 'sandbox-retry', tag, id, attempt: failedStarts, error: st.raw });
               await dismissOverlays(popup);
               await dismissStateModal(popup);
               const hit = await clickOwn(popup, '#startawslab')
@@ -562,7 +565,7 @@ async function runOne(context, verifier, assignment) {
               if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
             }
             lastState = '';
-            await sleep(15000);
+            await sleep(5000);
             continue;
           }
           checkProvisioning(provisioning, st);

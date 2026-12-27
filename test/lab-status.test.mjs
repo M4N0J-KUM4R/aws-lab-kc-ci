@@ -27,22 +27,26 @@ test('a sandbox needs both live credentials and ready provisioning before submit
   assert.equal(isReadyToSubmit({ state: 'ready', live: true }), true);
 });
 
-test('repeated incomplete provisioning cycles fail fast', () => {
+test('one completed but unready provisioning cycle retries immediately', () => {
   const t = provisioningTracker();
   assert.equal(t.observe({ state: 'starting', raw: 'Lab status: in creation' }), false);
   assert.equal(t.observe({ state: 'unknown', raw: 'Lab status: terminating' }), false);
-  assert.equal(t.observe({ state: 'not-started', raw: 'Lab status: not started' }), false);
-  assert.equal(t.observe({ state: 'starting', raw: 'Lab status: in creation' }), false);
   assert.equal(t.observe({ state: 'not-started', raw: 'Lab status: not started' }), true);
-  assert.equal(t.failedCycles, 2);
+  assert.equal(t.failedCycles, 1);
+  assert.throws(() => {
+    const next = provisioningTracker();
+    next.observe({ state: 'starting' });
+    next.observe({ state: 'terminating' });
+    checkProvisioning(next, { state: 'not-started' });
+  }, /failed before ready/);
 });
 
 test('ready provisioning resets the failed-cycle budget', () => {
   const t = provisioningTracker();
   t.observe({ state: 'starting' });
-  t.observe({ state: 'not-started' });
+  t.observe({ state: 'terminating' });
   assert.equal(t.observe({ state: 'ready', live: false }), false);
-  assert.equal(t.failedCycles, 1);
+  assert.equal(t.failedCycles, 0);
   assert.equal(t.observe({ state: 'ready', live: true }), false);
   assert.equal(t.failedCycles, 0);
   assert.equal(t.observe({ state: 'failed' }), true);

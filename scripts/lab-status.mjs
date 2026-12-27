@@ -8,10 +8,10 @@ export const needsLabWork = (s) => !isScored(s);
 // Cloud credentials alone may arrive before sandbox provisioning finishes.
 export const isReadyToSubmit = (labState) => labState?.state === 'ready' && labState.live === true;
 
-// A sandbox that goes from in-creation to terminating/not-started without
-// ever reaching ready has failed provisioning. Give it one fresh start, then
-// stop tying up a worker; a separate repair run can retry on a clean runner.
-export function provisioningTracker(maxFailedCycles = 2) {
+// Once a sandbox that was in creation returns to not-started, that creation
+// has ended without a usable lab. Retry immediately on a fresh workbench
+// instead of waiting the full readiness timeout for a session that is gone.
+export function provisioningTracker(maxFailedCycles = 1) {
   let creating = false;
   let failedCycles = 0;
   return {
@@ -20,7 +20,9 @@ export function provisioningTracker(maxFailedCycles = 2) {
       if (isReadyToSubmit(labState)) { creating = false; failedCycles = 0; return false; }
       if (state === 'failed') return true;
       if (state === 'starting') { creating = true; return false; }
-      if (creating && (state === 'not-started' || state === 'terminating' || /Lab status:\s*terminating/i.test(labState?.raw || ''))) {
+      // Terminating can be transitional; wait for the terminal not-started
+      // answer. Keep `creating` set so that transition is not missed.
+      if (creating && state === 'not-started') {
         failedCycles++;
         creating = false;
       }
@@ -57,5 +59,5 @@ export function classifyLabResponse(readyText = '', accessText = '') {
 export function checkProvisioning(tracker, status) {
   if (!tracker.observe(status)) return;
   if (status.state === 'failed') throw Error('sandbox provisioning failed: ' + status.raw);
-  throw Error('sandbox provisioning stopped before ready (' + tracker.failedCycles + ' cycles)');
+  throw Error('sandbox provisioning failed before ready (' + tracker.failedCycles + ' cycles)');
 }
