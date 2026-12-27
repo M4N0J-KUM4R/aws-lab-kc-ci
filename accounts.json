@@ -313,5 +313,23 @@
     "labs_expect": 59,
     "activities_expect": 11,
     "kcs_expect": 91
+  },
+  {
+    "account": "r78_harshitjain9908",
+    "course_id": 4720,
+    "email": "harshitjain9908@gmail.com",
+    "password_secret": "PW_R78_HARSHITJAIN9908",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
+  },
+  {
+    "account": "r79_guptashaurya888",
+    "course_id": 4723,
+    "email": "Guptashaurya888@gmail.com",
+    "password_secret": "PW_R79_GUPTASHAURYA888",
+    "labs_expect": 59,
+    "activities_expect": 11,
+    "kcs_expect": 91
   }
 ]
