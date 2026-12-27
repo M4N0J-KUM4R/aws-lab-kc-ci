@@ -573,18 +573,28 @@ async function runOne(context, verifier, assignment) {
         break;
       } catch (e) {
         const msg = String(e && e.message ? e.message : e);
-        const retryable = /sandbox provisioning failed|not ready after/i.test(msg);
+        const retryable = /sandbox provisioning failed|not ready after|popup never reached the workbench/i.test(msg);
         if (startTry >= startAttempts || !retryable) throw e;
         notes.push(`start-retry:${startTry}`);
         log({ event: 'sandbox-retry', tag, id, attempt: startTry, error: msg.slice(0, 160) });
-        // A fresh workbench page: the sandbox that failed to provision may
-        // still be listed on the old one, and a new page gets a new session.
-        await closePage(popup);
-        await sleep(20000);
-        popup = await openPopup(canvas);
-        listenSubmit(popup);
-        scope = scopeOf(popup.url());
-        st = await labState(popup, scope);
+        try {
+          // A fresh workbench page: the sandbox that failed to provision may
+          // still be listed on the old one, and a new page gets a new session.
+          await closePage(popup);
+          await sleep(20000);
+          // The Canvas iframe that carries the "Load in a new window" button is
+          // spent once it has been used, so reload the assignment page before
+          // relaunching - otherwise the launch click times out.
+          await canvas.reload({ waitUntil: 'domcontentloaded', timeout: 60000 }).catch(() => {});
+          popup = await openPopup(canvas);
+          listenSubmit(popup);
+          scope = scopeOf(popup.url());
+          st = await labState(popup, scope);
+        } catch (e2) {
+          // A failed relaunch must not end the lab: the next attempt opens the
+          // workbench again.
+          log({ event: 'sandbox-relaunch-failed', tag, id, attempt: startTry, error: String(e2).slice(0, 160) });
+        }
       }
     }
     if (!ready) throw Error(`sandbox never became ready after ${startAttempts} attempts`);
