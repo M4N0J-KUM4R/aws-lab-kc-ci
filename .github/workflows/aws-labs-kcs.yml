@@ -188,6 +188,7 @@ jobs:
       CCET_STATE: ${{ github.workspace }}/state.json
       LABS_EXPECT: ${{ matrix.labs_expect }}
       KCS_EXPECT: ${{ matrix.kcs_expect }}
+      LABS_STRICT: '1'
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
     steps:
       - uses: actions/checkout@v7

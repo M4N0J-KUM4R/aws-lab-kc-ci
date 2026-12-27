@@ -259,6 +259,7 @@ jobs:
     env:
       CCET_STATE: ${{ github.workspace }}/state.json
       VERIFY_KIND: lab-activities
+      LABS_STRICT: '1'
       VERIFY_REPORT: ${{ github.workspace }}/verification.json
     steps:
       - uses: actions/checkout@v7
