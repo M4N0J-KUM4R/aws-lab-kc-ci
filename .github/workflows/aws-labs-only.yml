@@ -60,7 +60,12 @@ jobs:
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '1800000'
+      LAB_READY_TIMEOUT: '900000'
+      # A sandbox that never becomes ready must not hold a runner for half
+      # an hour: the healthy labs measured 200-550s, so 900s leaves ~2x
+      # headroom. Vocareum's pool rejects a creation request now and then;
+      # retrying the start in-process costs one browser, not one CI job.
+      LAB_START_ATTEMPTS: '3'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7
@@ -158,7 +163,12 @@ jobs:
       LAB_LAUNCH_SPACING_MS: '3000'
       LAB_FAIL_ON_MISSING: '1'
       LAB_AGREE_TERMS: ${{ inputs.agree_terms == 'true' && '1' || '0' }}
-      LAB_READY_TIMEOUT: '1800000'
+      LAB_READY_TIMEOUT: '900000'
+      # A sandbox that never becomes ready must not hold a runner for half
+      # an hour: the healthy labs measured 200-550s, so 900s leaves ~2x
+      # headroom. Vocareum's pool rejects a creation request now and then;
+      # retrying the start in-process costs one browser, not one CI job.
+      LAB_START_ATTEMPTS: '3'
       LAB_CANVAS_WAIT: '60000'
     steps:
       - uses: actions/checkout@v7

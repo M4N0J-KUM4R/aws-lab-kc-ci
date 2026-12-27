@@ -507,62 +507,87 @@ async function runOne(context, verifier, assignment) {
     if (docLab) notes.push('doc-lab');
 
     // --- start ---
+    // Vocareum's sandbox pool refuses a creation request now and then
+    // (CREATE_FAILED), and a sandbox can also sit in "starting" forever. A
+    // retry costs one browser, not one CI job, so the start is attempted again
+    // in-process before the run gives up on the lab.
+    const startAttempts = Math.max(1, Number(env.LAB_START_ATTEMPTS || 3));
     let st = await labState(popup, scope);
-    if (!docLab && st.state !== 'ready') {
-      // The DOM button is the real user path; calling the JS handler alone can
-      // be a no-op while the workbench shell is still rendering.
-      const hit = await clickOwn(popup, '#startawslab')
-        || await invoke(popup, 'startawslab', '#startawslab', [1])
-        || await clickOwn(popup, '#launchclabsbtn')
-        || await clickByText(popup, /start\s*lab/i);
-      notes.push(`start:${hit || 'none'}`);
-      if (hit) { await sleep(2000); await confirmDialog(popup, 8000); await dismissOverlays(popup); }
-    }
-
-    // --- wait until the sandbox is ready ---
-    const begin = Date.now();
     let ready = docLab;
-    let lastState = '';
-    let lastKick = 0;
-    let sawCreating = false;
-    const provisioning = provisioningTracker();
-    while (!docLab && Date.now() - begin < readyTimeout) {
-      st = await labState(popup, scope);
-      if (st.state !== lastState) {
-        log({ event: 'status', tag, name, state: st.state, raw: st.raw });
-        lastState = st.state;
-      }
-      if (isReadyToSubmit(st)) { ready = true; break; }
-      checkProvisioning(provisioning, st);
-      if (st.state === 'session-lost') {
+    for (let startTry = 1; startTry <= startAttempts && !ready; startTry++) {
+      try {
+        if (!docLab && st.state !== 'ready') {
+          // The DOM button is the real user path; calling the JS handler alone can
+          // be a no-op while the workbench shell is still rendering.
+          const hit = await clickOwn(popup, '#startawslab')
+            || await invoke(popup, 'startawslab', '#startawslab', [1])
+            || await clickOwn(popup, '#launchclabsbtn')
+            || await clickByText(popup, /start\s*lab/i);
+          notes.push(`start:${hit || 'none'}`);
+          if (hit) { await sleep(2000); await confirmDialog(popup, 8000); await dismissOverlays(popup); }
+        }
+
+        // --- wait until the sandbox is ready ---
+        const begin = Date.now();
+        let lastState = '';
+        let lastKick = 0;
+        let sawCreating = false;
+        const provisioning = provisioningTracker();
+        while (!docLab && Date.now() - begin < readyTimeout) {
+          st = await labState(popup, scope);
+          if (st.state !== lastState) {
+            log({ event: 'status', tag, name, state: st.state, raw: st.raw });
+            lastState = st.state;
+          }
+          if (isReadyToSubmit(st)) { ready = true; break; }
+          checkProvisioning(provisioning, st);
+          if (st.state === 'session-lost') {
+            await closePage(popup);
+            popup = await openPopup(canvas);
+            listenSubmit(popup);
+            scope = scopeOf(popup.url());
+            notes.push('relaunch');
+            lastState = '';
+            await sleep(3000);
+            continue;
+          }
+          // The start click can be swallowed by the Start Lab progress modal, and a
+          // session that ended has to be started again. A lab that is already
+          // provisioning must be left alone: another Start Lab click cancels the
+          // creation that is in flight and the lab never comes up.
+          if ((st.state === 'not-started' || st.state === 'ended')
+            && !sawCreating
+            && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
+            lastKick = Date.now();
+            await dismissOverlays(popup);
+            await dismissStateModal(popup);
+            const hit = await clickOwn(popup, '#startawslab')
+              || await invoke(popup, 'startawslab', '#startawslab', [1])
+              || await clickByText(popup, /start\s*lab/i);
+            if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
+          }
+          if (st.state === 'starting') sawCreating = true;
+          await sleep(5000);
+        }
+        if (!ready) throw Error(`not ready after ${Math.round((Date.now() - begin) / 1000)}s`);
+        break;
+      } catch (e) {
+        const msg = String(e && e.message ? e.message : e);
+        const retryable = /sandbox provisioning failed|not ready after/i.test(msg);
+        if (startTry >= startAttempts || !retryable) throw e;
+        notes.push(`start-retry:${startTry}`);
+        log({ event: 'sandbox-retry', tag, id, attempt: startTry, error: msg.slice(0, 160) });
+        // A fresh workbench page: the sandbox that failed to provision may
+        // still be listed on the old one, and a new page gets a new session.
         await closePage(popup);
+        await sleep(20000);
         popup = await openPopup(canvas);
         listenSubmit(popup);
         scope = scopeOf(popup.url());
-        notes.push('relaunch');
-        lastState = '';
-        await sleep(3000);
-        continue;
+        st = await labState(popup, scope);
       }
-      // The start click can be swallowed by the Start Lab progress modal, and a
-      // session that ended has to be started again. A lab that is already
-      // provisioning must be left alone: another Start Lab click cancels the
-      // creation that is in flight and the lab never comes up.
-      if ((st.state === 'not-started' || st.state === 'ended')
-        && !sawCreating
-        && Date.now() - begin > 30000 && Date.now() - lastKick > 60000) {
-        lastKick = Date.now();
-        await dismissOverlays(popup);
-        await dismissStateModal(popup);
-        const hit = await clickOwn(popup, '#startawslab')
-          || await invoke(popup, 'startawslab', '#startawslab', [1])
-          || await clickByText(popup, /start\s*lab/i);
-        if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
-      }
-      if (st.state === 'starting') sawCreating = true;
-      await sleep(5000);
     }
-    if (!ready) throw Error(`not ready after ${Math.round((Date.now() - begin) / 1000)}s`);
+    if (!ready) throw Error(`sandbox never became ready after ${startAttempts} attempts`);
     if (docLab) await sleep(3000);
 
     // --- submit (retry while Vocareum says the lab is still loading) ---
