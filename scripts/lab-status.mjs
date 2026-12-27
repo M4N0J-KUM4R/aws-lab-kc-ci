@@ -40,10 +40,13 @@ export function classifyLabResponse(readyText = '', accessText = '') {
   const both = readyText + '\n' + accessText;
   const state =
     /INVALID_SESSION|signup\.php|form=login|signin/i.test(both) ? 'session-lost' :
+    // "ready" is checked BEFORE "failed": a lab whose sandbox is up can still
+    // carry a stale CREATE_FAILED line in the access panel, and the working
+    // order (ready first) is what let those labs be submitted.
+    /Lab status:\s*ready/i.test(readyText) && !/ended/i.test(accessText) ? 'ready' :
     /CREATE_FAILED|lab is in [a-z_]*fail|lab status:\s*fail/i.test(both) ? 'failed' :
     /Lab status:\s*(?:terminating|terminated|shutting down)/i.test(readyText) ? 'terminating' :
     /not started/i.test(readyText) ? 'not-started' :
-    /Lab status:\s*ready/i.test(readyText) && !/ended/i.test(accessText) ? 'ready' :
     /in creation|starting|provisioning|pending/i.test(readyText) ? 'starting' :
     /not started/i.test(accessText) ? 'not-started' :
     /ended/i.test(both) ? 'ended' : 'unknown';

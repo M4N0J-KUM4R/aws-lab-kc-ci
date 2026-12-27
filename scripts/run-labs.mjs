@@ -532,6 +532,7 @@ async function runOne(context, verifier, assignment) {
         let lastState = '';
         let lastKick = 0;
         let sawCreating = false;
+        let failedStarts = 0;
         const provisioning = provisioningTracker();
         while (!docLab && Date.now() - begin < readyTimeout) {
           st = await labState(popup, scope);
@@ -540,6 +541,30 @@ async function runOne(context, verifier, assignment) {
             lastState = st.state;
           }
           if (isReadyToSubmit(st)) { ready = true; break; }
+          // Vocareum refuses a sandbox creation now and then and answers
+          // CREATE_FAILED. Another Start Lab click in the same workbench asks
+          // for a new sandbox, and that is what made this lab pass before the
+          // fail-fast change: do not give up on the first refusal.
+          if (st.state === 'failed') {
+            failedStarts++;
+            if (failedStarts >= startAttempts) {
+              throw Error('sandbox provisioning failed: ' + st.raw);
+            }
+            notes.push(`start-retry:${failedStarts}`);
+            log({ event: 'sandbox-retry', tag, id, attempt: failedStarts, error: st.raw });
+            if (Date.now() - lastKick > 60000) {
+              lastKick = Date.now();
+              await dismissOverlays(popup);
+              await dismissStateModal(popup);
+              const hit = await clickOwn(popup, '#startawslab')
+                || await invoke(popup, 'startawslab', '#startawslab', [1])
+                || await clickByText(popup, /start\s*lab/i);
+              if (hit) { await sleep(2000); await confirmDialog(popup, 8000); notes.push('retry-start'); }
+            }
+            lastState = '';
+            await sleep(15000);
+            continue;
+          }
           checkProvisioning(provisioning, st);
           if (st.state === 'session-lost') {
             await closePage(popup);
