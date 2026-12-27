@@ -111,6 +111,7 @@ jobs:
           CCET_EMAIL: ${{ steps.account.outputs.email }}
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
         run: |
+          set +e
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
           code=${PIPESTATUS[0]}
@@ -144,7 +145,7 @@ jobs:
   # Cloudflare failure. run-labs discovers only items still lacking a score.
   repair:
     needs: [plan, labs]
-    if: ${{ needs.plan.result == 'success' && needs.labs.outputs.primary_outcome == 'failure' }}
+    if: ${{ always() && needs.plan.result == 'success' && needs.labs.outputs.primary_outcome == 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 180
     concurrency:
@@ -199,6 +200,7 @@ jobs:
           CCET_COURSE_ID: ${{ steps.account.outputs.course_id }}
           CCET_PASSWORD: ${{ secrets[steps.account.outputs.password_secret] }}
         run: |
+          set +e
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee repair.log
           code=${PIPESTATUS[0]}
@@ -267,6 +269,7 @@ jobs:
           LABS_EXPECT: ${{ steps.account.outputs.labs_expect }}
           ACTS_EXPECT: ${{ steps.account.outputs.activities_expect }}
         run: |
+          set +e
           set -o pipefail
           xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/verify.mjs | tee verify.log
       - name: Upload verification
