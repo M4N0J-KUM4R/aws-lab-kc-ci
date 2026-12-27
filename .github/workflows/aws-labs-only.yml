@@ -44,7 +44,10 @@ jobs:
   labs:
     needs: plan
     runs-on: ${{ vars.LABS_RUNNER || 'ubuntu-latest' }}
-    timeout-minutes: 300
+    # A full account (59 labs + 11 activities) takes about half an hour at 12
+    # workers, so 90 minutes is generous; a job that outlives that is stuck,
+    # and every stuck job holds a runner slot the queue needs.
+    timeout-minutes: 90
     outputs:
       primary_outcome: ${{ steps.outcome.outputs.primary_outcome }}
     concurrency:
@@ -135,6 +138,14 @@ jobs:
         run: |
           code="${{ steps.primary.outputs.exit_code }}"
           if [ -z "$code" ]; then
+            if [ "${{ steps.primary.outcome }}" = "cancelled" ]; then
+              # A cancelled lab step is not a failure: starting the repair lane
+              # for it would put a second runner on the same account and hold
+              # a runner slot for the rest of the repair job's timeout.
+              echo '::warning::The lab step was cancelled; no repair lane is started'
+              echo 'primary_outcome=cancelled' >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             echo '::error::The lab step produced no exit code'
             echo 'primary_outcome=failure' >> "$GITHUB_OUTPUT"
             exit 1
@@ -152,7 +163,10 @@ jobs:
     needs: [plan, labs]
     if: ${{ always() && needs.plan.result == 'success' && needs.labs.outputs.primary_outcome == 'failure' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    # The repair lane exists to make a few more attempts, not to sit on a
+    # runner: a healthy lab takes under ten minutes, so 45 minutes is enough
+    # for several attempts and keeps a stuck repair from eating the queue.
+    timeout-minutes: 45
     concurrency:
       group: restart-labs-${{ inputs.account }}
       cancel-in-progress: false
