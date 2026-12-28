@@ -1,0 +1,99 @@
+name: AWS re/Start - Manoj introduction prerequisites
+
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: Comma-separated IDs from manoj-accounts.json
+        required: true
+        type: string
+      authorize_privacy_defaults:
+        description: Authorize Prefer Not to Answer, N/A, 0-2 years, and Not at all familiar for intake surveys
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  HEADFUL: '1'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      account_matrix: ${{ steps.matrix.outputs.account_matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: matrix
+        env:
+          ACCOUNT_FILTER: ${{ inputs.accounts }}
+        run: node scripts/manoj-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  unlock:
+    needs: plan
+    if: ${{ inputs.authorize_privacy_defaults && needs.plan.outputs.account_matrix != '{"include":[]}' }}
+    name: ${{ matrix.account }} / introduction
+    runs-on: ubuntu-latest
+    environment: manoj
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix: ${{ fromJSON(needs.plan.outputs.account_matrix) }}
+    concurrency:
+      group: restart-intake-${{ matrix.account }}
+      cancel-in-progress: false
+    env:
+      CCET_EMAIL: ${{ matrix.email }}
+      CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      CCET_SURVEY_DEFAULTS: '1'
+      LOGIN_ATTEMPTS: '3'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Check configured credential
+        run: |
+          if [ -z "$CCET_PASSWORD" ]; then echo '::error::No password secret for ${{ matrix.account }}'; exit 1; fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - id: course
+        name: Discover active AWS re/Start course
+        env:
+          REPORT: ${{ github.workspace }}/before.json
+        run: |
+          node scripts/audit-pending.mjs
+          echo "course_id=$(jq -r .course_id before.json)" >> "$GITHUB_OUTPUT"
+      - name: Complete intake survey and required views
+        env:
+          CCET_COURSE_ID: ${{ steps.course.outputs.course_id }}
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/complete-prerequisites.mjs | tee intro.log
+      - name: Verify Launch module completion
+        env:
+          CCET_COURSE_ID: ${{ steps.course.outputs.course_id }}
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
+      - name: Upload introduction status
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: manoj-intro-${{ matrix.account }}-${{ github.run_id }}
+          path: |
+            before.json
+            intro.log
+          if-no-files-found: warn
