@@ -17,6 +17,11 @@ on:
         required: false
         default: '6'
         type: string
+      agree_terms:
+        description: Accept Vocareum Terms of Use if this learner is prompted
+        required: false
+        default: 'false'
+        type: boolean
 
 permissions:
   contents: read
@@ -191,6 +196,7 @@ jobs:
           LAB_LAUNCH_SPACING_MS: '3000'
           LAB_FAIL_ON_MISSING: '1'
           LAB_IGNORE_SAGEMAKER: '1'
+          LAB_AGREE_TERMS: ${{ inputs.agree_terms && '1' || '0' }}
           LAB_READY_TIMEOUT: '900000'
           LAB_START_ATTEMPTS: '3'
           LAB_CANVAS_WAIT: '60000'
