@@ -14,6 +14,7 @@ const actsExpect = Number(env.ACTS_EXPECT || 11);
 const kcsExpect = Number(env.KCS_EXPECT || 91);
 const strict = env.LABS_STRICT === '1';
 const verifyKind = env.VERIFY_KIND || 'both';
+const ignoreSageMaker = env.VERIFY_IGNORE_SAGEMAKER === '1';
 if (!['all', 'both', 'kcs', 'labs', 'lab-activities', 'activities'].includes(verifyKind)) throw Error('Invalid VERIFY_KIND');
 
 if (!statePath || !fs.existsSync(statePath) || !courseId) {
@@ -39,7 +40,12 @@ try {
   }));
 
   const voc = shaped.filter((a) => /vocareum/.test(a.tool));
-  const labs = voc.filter((a) => /-Lab\b/.test(a.name));
+  const allLabs = voc.filter((a) => /-Lab\b/.test(a.name));
+  const ignoredLabs = ignoreSageMaker
+    ? allLabs.filter((a) => /^316-\[AI\]-Lab- Amazon SageMaker - Training a machine-learning model$/i.test(a.name))
+    : [];
+  const ignoredIds = new Set(ignoredLabs.map((a) => a.id));
+  const labs = allLabs.filter((a) => !ignoredIds.has(a.id));
   const acts = voc.filter((a) => /-Activity\b/.test(a.name));
   const kcs = shaped.filter((a) => /^KC\b/.test(a.name));
   const scored = (a) => a.score !== null && a.score !== undefined && Number(a.score) > 0;
@@ -64,7 +70,8 @@ try {
   const report = {
     event: 'verify',
     courseId,
-    labs: { ...labsState, done: labsState.scored + labsState.submitted },
+    labs: { ...labsState, done: labsState.scored + labsState.submitted,
+      ignored: ignoredLabs.map((a) => ({ id: a.id, name: a.name, score: a.score })) },
     activities: { ...actsState, done: actsState.scored + actsState.submitted },
     kcs: kcsState,
   };

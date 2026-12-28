@@ -47,6 +47,11 @@ const canvasWaitMs = Number(env.LAB_CANVAS_WAIT || 45000);
 // passback did not. LAB_FORCE_RESUBMIT makes the runner drive such a lab a
 // second time instead of skipping it as already-submitted.
 const forceResubmit = env.LAB_FORCE_RESUBMIT === '1';
+// This opt-in exception is for the known SageMaker sandbox provisioning
+// outage. Every other lab and activity remains in scope.
+const ignoreSageMaker = env.LAB_IGNORE_SAGEMAKER === '1';
+const isSageMakerTrainingLab = (name) =>
+  /^316-\[AI\]-Lab- Amazon SageMaker - Training a machine-learning model$/i.test(name || '');
 
 if (!statePath || !fs.existsSync(statePath) || !Number.isInteger(courseId) || courseId <= 0) {
   console.error('Set CCET_STATE and CCET_COURSE_ID.');
@@ -828,6 +833,7 @@ try {
   else if (kind === 'activity') pending = pending.filter((a) => /-Activity\b/.test(a.name || ''));
   else if (kind === 'both') pending = pending.filter((a) => /-(?:Lab|Activity)\b/.test(a.name || ''));
   else throw Error(`Unknown LAB_KIND: ${kind}`);
+  if (ignoreSageMaker) pending = pending.filter((a) => !isSageMakerTrainingLab(a.name));
   if (assignmentId) pending = pending.filter((a) => a.id === assignmentId);
   // An item may finish between matrix discovery and job startup. Keep an
   // explicitly assigned item so runOne can report already-scored cleanly.

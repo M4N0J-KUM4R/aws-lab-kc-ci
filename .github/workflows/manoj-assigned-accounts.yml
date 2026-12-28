@@ -1,0 +1,128 @@
+name: AWS re/Start - Manoj assigned accounts (except SageMaker)
+
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: Comma-separated account IDs from manoj-accounts.json (blank = all)
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  HEADFUL: '1'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      account_matrix: ${{ steps.matrix.outputs.account_matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: matrix
+        name: Select Manoj's assigned accounts
+        env:
+          ACCOUNT_FILTER: ${{ inputs.accounts }}
+        run: node scripts/manoj-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  complete:
+    needs: plan
+    if: ${{ needs.plan.outputs.account_matrix != '{"include":[]}' }}
+    name: ${{ matrix.account }} / Canvas completion
+    runs-on: ubuntu-latest
+    environment: manoj
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix: ${{ fromJSON(needs.plan.outputs.account_matrix) }}
+    concurrency:
+      group: restart-labs-${{ matrix.account }}
+      cancel-in-progress: false
+    env:
+      CCET_EMAIL: ${{ matrix.email }}
+      CCET_PASSWORD: ${{ secrets[matrix.password_secret] }}
+      CCET_STATE: ${{ github.workspace }}/state.json
+      LOGIN_ATTEMPTS: '2'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Check configured credential
+        run: |
+          if [ -z "$CCET_PASSWORD" ]; then echo '::error::No password secret for ${{ matrix.account }}'; exit 1; fi
+      - name: Log into Canvas
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - id: before
+        name: Audit current Canvas status and plan pending work
+        env:
+          REPORT: ${{ github.workspace }}/before.json
+        run: |
+          node scripts/audit-pending.mjs
+          node scripts/manoj-plan.mjs
+      - name: Complete pending Knowledge Checks
+        if: ${{ steps.before.outputs.need_kcs == 'true' }}
+        env:
+          CCET_COURSE_ID: ${{ steps.before.outputs.course_id }}
+          KC_LIMIT: '0'
+          KC_PASSES: '4'
+          KC_REPORT: ${{ github.workspace }}/kc-report.json
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs | tee kc.log
+      - name: Complete pending labs and activities, except SageMaker training
+        if: ${{ always() && steps.before.outcome == 'success' && steps.before.outputs.need_labs == 'true' }}
+        env:
+          CCET_COURSE_ID: ${{ steps.before.outputs.course_id }}
+          LAB_KIND: both
+          LAB_LIMIT: '0'
+          LAB_CONCURRENCY: '8'
+          LAB_LAUNCH_SPACING_MS: '3000'
+          LAB_FAIL_ON_MISSING: '1'
+          LAB_IGNORE_SAGEMAKER: '1'
+          LAB_READY_TIMEOUT: '900000'
+          LAB_START_ATTEMPTS: '3'
+          LAB_CANVAS_WAIT: '60000'
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
+      - name: Verify every non-SageMaker score in Canvas
+        if: ${{ always() && steps.before.outcome == 'success' }}
+        env:
+          CCET_COURSE_ID: ${{ steps.before.outputs.course_id }}
+          VERIFY_KIND: all
+          VERIFY_IGNORE_SAGEMAKER: '1'
+          LABS_STRICT: '1'
+          LABS_EXPECT: ${{ steps.before.outputs.target_labs }}
+          ACTS_EXPECT: ${{ steps.before.outputs.target_acts }}
+          KCS_EXPECT: ${{ steps.before.outputs.target_kcs }}
+          VERIFY_REPORT: ${{ github.workspace }}/verification.json
+        run: |
+          set -o pipefail
+          node scripts/verify.mjs | tee verify.log
+      - name: Upload status and completion evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: manoj-${{ matrix.account }}-${{ github.run_id }}
+          path: |
+            before.json
+            verification.json
+            verify.log
+            kc-report.json
+            kc.log
+            labs.log
+          if-no-files-found: warn
