@@ -1,10 +1,10 @@
-name: AWS re/Start - 25 supplied accounts, including SageMaker
+name: AWS re/Start - 24 supplied accounts, including SageMaker
 
 on:
   workflow_dispatch:
     inputs:
       account:
-        description: Account number 01-25 from the supplied workbook
+        description: Account number 01-24 from the supplied workbook
         required: true
         type: string
       parallel:
