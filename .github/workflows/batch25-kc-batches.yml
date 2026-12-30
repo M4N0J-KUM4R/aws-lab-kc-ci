@@ -1,4 +1,4 @@
-name: AWS re/Start - 32 supplied accounts, including SageMaker
+name: AWS re/Start - 35 supplied accounts, including SageMaker
 
 on:
   workflow_dispatch:
