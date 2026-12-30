@@ -1,0 +1,232 @@
+name: AWS re/Start - 25 supplied accounts, including SageMaker
+
+on:
+  workflow_dispatch:
+    inputs:
+      account:
+        description: Account number 01-25 from the supplied workbook
+        required: true
+        type: string
+      parallel:
+        description: Simultaneous KC batches for this account
+        required: false
+        default: '3'
+        type: string
+      batch:
+        description: Maximum KCs per batch
+        required: false
+        default: '6'
+        type: string
+      authorize_privacy_defaults:
+        description: Use previously approved privacy-default survey responses when introduction is incomplete
+        required: false
+        default: false
+        type: boolean
+      agree_terms:
+        description: Accept Vocareum Terms of Use if this learner is prompted
+        required: false
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: read
+
+env:
+  HEADFUL: '1'
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    environment: batch25
+    timeout-minutes: 20
+    outputs:
+      course_id: ${{ steps.course.outputs.course_id }}
+      kc_pending: ${{ steps.kcs.outputs.kc_pending }}
+      kc_matrix: ${{ steps.kcs.outputs.kc_matrix }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ secrets[format('BATCH25_EMAIL_{0}', inputs.account)] }}
+          CCET_PASSWORD: ${{ secrets[format('BATCH25_PASSWORD_{0}', inputs.account)] }}
+          CCET_STATE: ${{ github.workspace }}/state.json
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - id: course
+        name: Discover active course
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          REPORT: ${{ github.workspace }}/before.json
+        run: |
+          node scripts/audit-pending.mjs
+          echo "course_id=$(jq -r .course_id before.json)" >> "$GITHUB_OUTPUT"
+      - name: Complete introduction if needed
+        if: ${{ inputs.authorize_privacy_defaults }}
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ steps.course.outputs.course_id }}
+          CCET_SURVEY_DEFAULTS: '1'
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/complete-prerequisites.mjs
+      - name: Check AWS re/Start Launch prerequisites
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ steps.course.outputs.course_id }}
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/check-prerequisites.mjs
+      - id: kcs
+        name: Split only unfinished KCs into bounded batches
+        env:
+          CCET_STATE: ${{ github.workspace }}/state.json
+          CCET_COURSE_ID: ${{ steps.course.outputs.course_id }}
+          KC_BATCH: ${{ inputs.batch }}
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/kc-matrix.mjs >> "$GITHUB_OUTPUT"
+
+  kc:
+    needs: plan
+    if: ${{ needs.plan.outputs.kc_pending != '0' }}
+    name: ${{ inputs.account }} / KC batch ${{ matrix.batch }}
+    runs-on: ubuntu-latest
+    environment: batch25
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.parallel) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.kc_matrix) }}
+    concurrency:
+      group: batch25-kc-${{ inputs.account }}-${{ matrix.batch }}
+      cancel-in-progress: false
+    env:
+      CCET_STATE: ${{ github.workspace }}/state.json
+      KC_ASSIGNMENT_IDS: ${{ matrix.assignment_ids }}
+      KC_LIMIT: '0'
+      KC_PASSES: '3'
+      KC_REPORT: ${{ github.workspace }}/kc-report.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ secrets[format('BATCH25_EMAIL_{0}', inputs.account)] }}
+          CCET_PASSWORD: ${{ secrets[format('BATCH25_PASSWORD_{0}', inputs.account)] }}
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - name: Complete assigned KC batch
+        env:
+          CCET_COURSE_ID: ${{ needs.plan.outputs.course_id }}
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-kcs.mjs | tee kc.log
+      - name: Upload KC batch evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: batch25-kc-${{ inputs.account }}-${{ matrix.batch }}-${{ github.run_id }}
+          path: |
+            kc-report.json
+            kc.log
+          if-no-files-found: warn
+
+  finish:
+    needs: [plan, kc]
+    if: ${{ always() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment: batch25
+    timeout-minutes: 120
+    concurrency:
+      group: restart-labs-batch25-${{ inputs.account }}
+      cancel-in-progress: false
+    env:
+      CCET_STATE: ${{ github.workspace }}/state.json
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Set up Chrome and Xvfb
+        run: |
+          CHROME=$(command -v google-chrome-stable || command -v google-chrome || command -v chromium || true)
+          if [ -z "$CHROME" ]; then echo '::error::Chrome not found'; exit 1; fi
+          echo "CHROME_PATH=$CHROME" >> "$GITHUB_ENV"
+          if ! command -v xvfb-run >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y xvfb
+          fi
+      - name: Log into Canvas
+        env:
+          CCET_EMAIL: ${{ secrets[format('BATCH25_EMAIL_{0}', inputs.account)] }}
+          CCET_PASSWORD: ${{ secrets[format('BATCH25_PASSWORD_{0}', inputs.account)] }}
+        run: xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/login.mjs
+      - id: before
+        name: Audit remaining work
+        env:
+          REPORT: ${{ github.workspace }}/before.json
+        run: |
+          node scripts/audit-pending.mjs
+          node scripts/batch25-plan.mjs
+      - name: Complete remaining labs and activities, including SageMaker training
+        if: ${{ steps.before.outputs.need_labs == 'true' }}
+        env:
+          CCET_COURSE_ID: ${{ steps.before.outputs.course_id }}
+          LAB_KIND: both
+          LAB_LIMIT: '0'
+          LAB_CONCURRENCY: '6'
+          LAB_LAUNCH_SPACING_MS: '3000'
+          LAB_FAIL_ON_MISSING: '1'
+          LAB_IGNORE_SAGEMAKER: '0'
+          LAB_AGREE_TERMS: ${{ inputs.agree_terms && '1' || '0' }}
+          LAB_READY_TIMEOUT: '900000'
+          LAB_START_ATTEMPTS: '3'
+          LAB_CANVAS_WAIT: '60000'
+          CCET_EMAIL: ${{ secrets[format('BATCH25_EMAIL_{0}', inputs.account)] }}
+          CCET_PASSWORD: ${{ secrets[format('BATCH25_PASSWORD_{0}', inputs.account)] }}
+        run: |
+          set -o pipefail
+          xvfb-run -a --server-args="-screen 0 1920x1080x24" node scripts/run-labs.mjs | tee labs.log
+      - name: Verify Canvas scores
+        if: ${{ always() && steps.before.outcome == 'success' }}
+        env:
+          CCET_COURSE_ID: ${{ steps.before.outputs.course_id }}
+          VERIFY_KIND: all
+          VERIFY_IGNORE_SAGEMAKER: '0'
+          LABS_STRICT: '1'
+          LABS_EXPECT: ${{ steps.before.outputs.target_labs }}
+          ACTS_EXPECT: ${{ steps.before.outputs.target_acts }}
+          KCS_EXPECT: ${{ steps.before.outputs.target_kcs }}
+          VERIFY_REPORT: ${{ github.workspace }}/verification.json
+        run: |
+          set -o pipefail
+          node scripts/verify.mjs | tee verify.log
+      - name: Upload final account status
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: batch25-finish-${{ inputs.account }}-${{ github.run_id }}
+          path: |
+            before.json
+            labs.log
+            verification.json
+            verify.log
+          if-no-files-found: warn
